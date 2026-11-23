@@ -1,0 +1,12 @@
+<!doctype html>
+<html>
+<body>
+  <form id="order-form" method="post" action="/api/orders">
+    <label for="customerName">Customer</label>
+    <input id="customerName" name="customerName" type="text" required maxlength="100">
+    <label for="priority">Priority</label>
+    <select id="priority" name="priority"><option>Low</option><option>High</option></select>
+    <button type="submit">Create order</button>
+  </form>
+</body>
+</html>

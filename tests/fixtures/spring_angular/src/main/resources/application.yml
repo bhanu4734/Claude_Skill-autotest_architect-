@@ -1,0 +1,7 @@
+spring:
+  datasource:
+    url: jdbc:postgresql://localhost:5432/orders
+    username: orders_app
+    password: Sup3rSecret-example
+server:
+  port: 8080

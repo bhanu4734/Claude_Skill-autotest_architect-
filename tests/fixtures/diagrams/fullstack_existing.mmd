@@ -1,0 +1,6 @@
+flowchart LR
+  UI[React Frontend] -->|HTTPS| API[Express API]
+  API --> DB[(PostgreSQL)]
+  API --> Redis[(Redis cache)]
+  API -.-> Stripe[Stripe]
+  UI --> Legacy[Legacy PHP portal]

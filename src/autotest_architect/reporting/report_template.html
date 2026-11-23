@@ -1,0 +1,467 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AutoTest Architect report</title>
+<style>
+  :root {
+    --ink: #1f2937; --muted: #6b7280; --line: #e5e7eb; --panel: #ffffff; --page: #f5f7fb;
+    --accent: #2563eb; --good: #15803d; --warn: #b45309; --bad: #b91c1c;
+    --page-c: #dbeafe; --endpoint-c: #fde68a; --controller-c: #fbcfe8; --service-c: #c7d2fe;
+    --repository-c: #bbf7d0; --table-c: #fed7aa; --external-c: #e9d5ff;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: var(--ink);
+         background: var(--page); font-size: 14px; line-height: 1.45; }
+  header { background: #0f172a; color: #fff; padding: 14px 22px; display: flex; flex-wrap: wrap;
+           gap: 10px 24px; align-items: baseline; }
+  header h1 { font-size: 18px; margin: 0; font-weight: 650; }
+  header .meta { color: #cbd5e1; font-size: 12px; }
+  nav { background: #fff; border-bottom: 1px solid var(--line); padding: 0 16px; display: flex; flex-wrap: wrap; position: sticky; top: 0; z-index: 5; }
+  nav button { border: 0; background: none; padding: 12px 14px; cursor: pointer; color: var(--muted); font: inherit;
+               border-bottom: 3px solid transparent; }
+  nav button.active { color: var(--ink); border-bottom-color: var(--accent); font-weight: 600; }
+  main { padding: 18px 22px 40px; }
+  section.tab { display: none; }
+  section.tab.active { display: block; }
+  .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 12px; margin-bottom: 18px; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; }
+  .card .n { font-size: 24px; font-weight: 650; }
+  .card .l { color: var(--muted); font-size: 12px; }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; margin-bottom: 14px; }
+  .panel h2 { font-size: 15px; margin: 0 0 8px; }
+  .muted { color: var(--muted); }
+  .good { color: var(--good); } .warn { color: var(--warn); } .bad { color: var(--bad); }
+  input, select { font: inherit; padding: 6px 9px; border: 1px solid #cbd5e1; border-radius: 7px; background: #fff; }
+  button.btn { font: inherit; padding: 6px 11px; border: 1px solid #cbd5e1; border-radius: 7px; background: #fff; cursor: pointer; }
+  button.btn:hover { border-color: var(--accent); }
+  .toolbar { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; margin-bottom: 10px; }
+  .legend span { display: inline-flex; align-items: center; gap: 5px; margin-right: 10px; font-size: 12px; }
+  .swatch { width: 12px; height: 12px; border-radius: 3px; display: inline-block; border: 1px solid #94a3b8; }
+  .arch { display: grid; grid-template-columns: 1fr 330px; gap: 12px; }
+  #canvasWrap { background: #fff; border: 1px solid var(--line); border-radius: 10px; height: 72vh; overflow: hidden; position: relative; }
+  #canvasWrap svg { width: 100%; height: 100%; cursor: grab; }
+  #canvasWrap svg.drag { cursor: grabbing; }
+  #details { background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; height: 72vh; overflow: auto; }
+  .badge { display: inline-block; padding: 1px 7px; border-radius: 999px; font-size: 11px; background: #e5e7eb; color: #374151; margin-right: 4px; }
+  .badge.good { background: #dcfce7; color: var(--good); } .badge.warn { background: #fef3c7; color: var(--warn); }
+  .badge.bad { background: #fee2e2; color: var(--bad); }
+  table { width: 100%; border-collapse: collapse; background: #fff; }
+  th, td { text-align: left; padding: 7px 9px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { background: #f8fafc; font-weight: 600; font-size: 12px; color: #334155; position: sticky; top: 0; }
+  tr.row { cursor: pointer; } tr.row:hover { background: #f8fafc; }
+  .scroll { max-height: 66vh; overflow: auto; border: 1px solid var(--line); border-radius: 10px; }
+  .split { display: grid; grid-template-columns: 360px 1fr; gap: 12px; }
+  .listitem { padding: 9px 10px; border-bottom: 1px solid var(--line); cursor: pointer; }
+  .listitem:hover, .listitem.sel { background: #eff6ff; }
+  .step { display: grid; grid-template-columns: 104px 1fr; gap: 10px; padding: 8px 0; border-bottom: 1px dashed var(--line); }
+  .step .layer { font-size: 11px; font-weight: 600; padding: 3px 6px; border-radius: 6px; text-align: center; align-self: start; }
+  .file { font-family: ui-monospace, Consolas, monospace; font-size: 12px; color: #334155; word-break: break-all; }
+  pre.block { white-space: pre-wrap; word-break: break-word; background: #f8fafc; border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; font-family: inherit; font-size: 13px; margin: 4px 0 10px; }
+  h3 { font-size: 14px; margin: 14px 0 6px; }
+  .kv { display: grid; grid-template-columns: 150px 1fr; gap: 4px 10px; font-size: 13px; }
+  .kv b { color: #334155; font-weight: 600; }
+  @media (max-width: 900px) { .arch, .split { grid-template-columns: 1fr; } #canvasWrap, #details { height: auto; min-height: 320px; } }
+</style>
+</head>
+<body>
+<header>
+  <h1 id="title">AutoTest Architect report</h1>
+  <span class="meta" id="meta"></span>
+</header>
+<nav id="tabs">
+  <button data-tab="overview" class="active">Overview</button>
+  <button data-tab="architecture">Architecture</button>
+  <button data-tab="flows">Flows</button>
+  <button data-tab="components">Components</button>
+  <button data-tab="modules">Modules</button>
+  <button data-tab="tests">Tests &amp; coverage</button>
+  <button data-tab="limits">Limitations</button>
+</nav>
+<main>
+  <section class="tab active" id="tab-overview"></section>
+
+  <section class="tab" id="tab-architecture">
+    <div class="toolbar">
+      <span id="layerFilters"></span>
+      <label>Module <select id="moduleSel"></select></label>
+      <label>Flow <select id="flowSel"></select></label>
+      <input id="archSearch" placeholder="find a component">
+      <button class="btn" id="fitBtn">Fit</button>
+      <button class="btn" id="zoomIn">+</button>
+      <button class="btn" id="zoomOut">-</button>
+    </div>
+    <div class="legend" id="legend"></div>
+    <div class="arch">
+      <div id="canvasWrap"><svg id="graph" xmlns="http://www.w3.org/2000/svg"><g id="viewport"></g></svg></div>
+      <div id="details"><p class="muted">Click a box to see its file, line and the flows that pass through it.
+        Choose a flow above to highlight the exact path it takes.</p></div>
+    </div>
+  </section>
+
+  <section class="tab" id="tab-flows">
+    <div class="split">
+      <div class="panel" style="padding:0">
+        <div style="padding:10px"><input id="flowSearch" placeholder="filter flows" style="width:100%"></div>
+        <div class="scroll" id="flowList" style="max-height:70vh;border:0;border-radius:0"></div>
+      </div>
+      <div class="panel" id="flowDetail"><p class="muted">Select a flow to see each step with its file and line.</p></div>
+    </div>
+  </section>
+
+  <section class="tab" id="tab-components">
+    <div class="toolbar">
+      <label>Type <select id="typeSel"></select></label>
+      <input id="compSearch" placeholder="search components" style="min-width:260px">
+    </div>
+    <div class="split">
+      <div class="scroll" style="max-height:70vh"><table><thead><tr><th>Type</th><th>Name</th><th>Module</th></tr></thead>
+        <tbody id="compRows"></tbody></table></div>
+      <div class="panel" id="compDetail"><p class="muted">Select a component for its full description.</p></div>
+    </div>
+  </section>
+
+  <section class="tab" id="tab-modules"></section>
+  <section class="tab" id="tab-tests"></section>
+  <section class="tab" id="tab-limits"></section>
+</main>
+
+<script id="report-data" type="application/json">__REPORT_DATA__</script>
+<script>
+(function () {
+  "use strict";
+  const DATA = JSON.parse(document.getElementById("report-data").textContent);
+  const LAYERS = DATA.graph.layers;
+  const FILL = { Page: "#dbeafe", Endpoint: "#fde68a", Controller: "#fbcfe8", Service: "#c7d2fe",
+                 Repository: "#bbf7d0", Table: "#fed7aa", External: "#e9d5ff" };
+  const NODE_W = 220, NODE_H = 34;
+  const SECTIONS = ["Module overview", "Business purpose", "Main functionalities", "Screens and navigation",
+    "Forms and input fields", "Field validations", "User actions and operations", "Frontend components",
+    "Backend controllers and services", "Related APIs", "Database entities and relationships", "Business rules",
+    "Dependencies on other modules", "Operational workflows", "Permissions and access control", "Error handling",
+    "Important testing considerations", "Source references"];
+
+  // ------------------------------------------------------------------ helpers
+  function el(tag, attrs, children) {
+    const node = document.createElement(tag);
+    Object.entries(attrs || {}).forEach(([k, v]) => {
+      if (k === "class") node.className = v; else if (k === "text") node.textContent = v;
+      else if (k.startsWith("on")) node.addEventListener(k.slice(2), v); else node.setAttribute(k, v);
+    });
+    (children || []).forEach(c => { if (c !== null && c !== undefined) node.append(c instanceof Node ? c : document.createTextNode(String(c))); });
+    return node;
+  }
+  function badge(text, kind) { return el("span", { class: "badge " + (kind || ""), text: text }); }
+  function fileRef(file, line) { return file ? (file + (line ? ":" + line : "")) : ""; }
+  function completenessKind(text) { return text.startsWith("Complete") ? "good" : (text.startsWith("Endpoint only") ? "bad" : "warn"); }
+  function clear(node) { while (node.firstChild) node.removeChild(node.firstChild); return node; }
+  function kv(pairs) {
+    const box = el("div", { class: "kv" });
+    pairs.forEach(([k, v]) => { box.append(el("b", { text: k })); box.append(el("div", { text: Array.isArray(v) ? (v.join(", ") || "none") : (v === undefined || v === "" ? "none" : String(v)) })); });
+    return box;
+  }
+  function switchTab(name) {
+    document.querySelectorAll("#tabs button").forEach(b => b.classList.toggle("active", b.dataset.tab === name));
+    document.querySelectorAll("section.tab").forEach(s => s.classList.toggle("active", s.id === "tab-" + name));
+  }
+  function byId(id) { return DATA.flows.find(f => f.id === id); }
+
+  // ------------------------------------------------------------------ header
+  document.getElementById("title").textContent = "AutoTest Architect report: " + (DATA.project.name || "project");
+  document.getElementById("meta").textContent = "Generated " + DATA.project.generated + " · tool " + DATA.project.tool_version +
+    " · workbook: " + DATA.workbook;
+  document.getElementById("tabs").addEventListener("click", e => { if (e.target.dataset.tab) switchTab(e.target.dataset.tab); });
+
+  // ------------------------------------------------------------------ overview
+  (function overview() {
+    const s = DATA.summary;
+    const cards = [["Modules", s.modules], ["Flows (endpoints)", s.flows], ["Complete page-to-table flows", s.complete_flows],
+      ["Pages", s.pages], ["Classes", s.classes], ["Tables", s.tables], ["Test cases designed", s.tests],
+      ["Coverage gaps", s.gaps], ["Open questions", s.open_questions], ["Secrets flagged (masked)", s.secrets]];
+    const grid = el("div", { class: "cards" }, cards.map(([l, n]) => el("div", { class: "card" }, [el("div", { class: "n", text: n }), el("div", { class: "l", text: l })])));
+    const how = el("div", { class: "panel" }, [
+      el("h2", { text: "How to read this report" }),
+      el("ul", {}, [
+        el("li", { text: "Architecture: the layered graph of the whole application. Pick a flow to see the exact path one endpoint takes." }),
+        el("li", { text: "Flows: one flow per endpoint, from the page that calls it down to the table it writes, with file and line for every step." }),
+        el("li", { text: "Components: every class, page, endpoint, table and external service, described from its code." }),
+        el("li", { text: "Modules: the module list, with explanations when they were requested." }),
+        el("li", { text: "Tests & coverage: design coverage and the gaps to close. Nothing has been executed." }),
+        el("li", { text: "Limitations: what the analysis could not see, and the questions for the owning team." }),
+      ]),
+    ]);
+    const counts = el("div", { class: "panel" }, [el("h2", { text: "Project" }),
+      kv([["Languages", DATA.project.languages], ["Frameworks", DATA.project.frameworks], ["Databases", DATA.project.databases],
+          ["Entry points", DATA.project.entry_points]])]);
+    const legend = el("div", { class: "panel" }, [el("h2", { text: "Layers" }),
+      el("p", { class: "muted", text: "Left to right: Page → Endpoint → Controller → Service → Repository → Table. External services sit at the right edge of the services they serve." })]);
+    clear(document.getElementById("tab-overview")).append(grid, how, counts, legend);
+  })();
+
+  // ------------------------------------------------------------------ architecture
+  const svg = document.getElementById("graph");
+  const viewport = document.getElementById("viewport");
+  let view = { x: 0, y: 0, k: 1 };
+  let selectedNode = null;
+  const enabledLayers = new Set(LAYERS);
+
+  (function controls() {
+    const layerBox = document.getElementById("layerFilters");
+    LAYERS.forEach(layer => {
+      const box = el("input", { type: "checkbox", checked: "checked" });
+      box.addEventListener("change", () => { box.checked ? enabledLayers.add(layer) : enabledLayers.delete(layer); drawGraph(); });
+      layerBox.append(el("label", { style: "margin-right:8px" }, [box, " " + layer]));
+    });
+    const moduleSel = document.getElementById("moduleSel");
+    moduleSel.append(el("option", { value: "", text: "all modules" }));
+    DATA.modules.forEach(m => moduleSel.append(el("option", { value: m.key, text: m.name + " (" + m.flows + " flows)" })));
+    moduleSel.addEventListener("change", drawGraph);
+    const flowSel = document.getElementById("flowSel");
+    flowSel.append(el("option", { value: "", text: "no flow highlighted" }));
+    DATA.flows.forEach(f => flowSel.append(el("option", { value: f.id, text: f.id + " " + f.title })));
+    flowSel.addEventListener("change", drawGraph);
+    document.getElementById("archSearch").addEventListener("input", drawGraph);
+    document.getElementById("fitBtn").addEventListener("click", fit);
+    document.getElementById("zoomIn").addEventListener("click", () => zoom(1.2));
+    document.getElementById("zoomOut").addEventListener("click", () => zoom(1 / 1.2));
+    const legend = document.getElementById("legend");
+    LAYERS.forEach(layer => legend.append(el("span", {}, [el("i", { class: "swatch", style: "background:" + FILL[layer] }), layer])));
+    svg.addEventListener("wheel", e => { e.preventDefault(); zoom(e.deltaY < 0 ? 1.1 : 1 / 1.1); }, { passive: false });
+    let drag = null;
+    svg.addEventListener("mousedown", e => { drag = { x: e.clientX - view.x, y: e.clientY - view.y }; svg.classList.add("drag"); });
+    window.addEventListener("mouseup", () => { drag = null; svg.classList.remove("drag"); });
+    window.addEventListener("mousemove", e => { if (drag) { view.x = e.clientX - drag.x; view.y = e.clientY - drag.y; applyView(); } });
+  })();
+
+  function visibleNodes() {
+    const moduleKey = document.getElementById("moduleSel").value;
+    const flowId = document.getElementById("flowSel").value;
+    const query = document.getElementById("archSearch").value.trim().toLowerCase();
+    return DATA.graph.nodes.filter(n => enabledLayers.has(n.layer) &&
+      (!moduleKey || n.module === moduleKey) &&
+      (!query || n.label.toLowerCase().includes(query)) &&
+      (!flowId || n.flows.includes(flowId)));
+  }
+
+  function drawGraph() {
+    const flowId = document.getElementById("flowSel").value;
+    const nodes = visibleNodes();
+    const ids = new Set(nodes.map(n => n.id));
+    const byKey = Object.fromEntries(DATA.graph.nodes.map(n => [n.id, n]));
+    clear(viewport);
+    const edges = DATA.graph.edges.filter(e => ids.has(e.from) && ids.has(e.to));
+    edges.forEach(e => {
+      const a = byKey[e.from], b = byKey[e.to];
+      const x1 = a.x + NODE_W, y1 = a.y + NODE_H / 2, x2 = b.x, y2 = b.y + NODE_H / 2;
+      const mid = (x1 + x2) / 2;
+      const highlighted = flowId ? e.flows.includes(flowId) : true;
+      const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+      path.setAttribute("d", `M${x1},${y1} C${mid},${y1} ${mid},${y2} ${x2},${y2}`);
+      path.setAttribute("fill", "none");
+      path.setAttribute("stroke", highlighted ? (flowId ? "#2563eb" : "#64748b") : "#cbd5e1");
+      path.setAttribute("stroke-width", highlighted && flowId ? "3" : "1.2");
+      path.setAttribute("opacity", highlighted ? "1" : "0.35");
+      viewport.append(path);
+    });
+    nodes.forEach(n => {
+      const g = document.createElementNS("http://www.w3.org/2000/svg", "g");
+      g.setAttribute("transform", `translate(${n.x},${n.y})`);
+      g.style.cursor = "pointer";
+      const rect = document.createElementNS("http://www.w3.org/2000/svg", "rect");
+      rect.setAttribute("width", NODE_W); rect.setAttribute("height", NODE_H); rx(rect, 8);
+      rect.setAttribute("fill", FILL[n.layer]);
+      rect.setAttribute("stroke", selectedNode && selectedNode.id === n.id ? "#1d4ed8" : "#94a3b8");
+      rect.setAttribute("stroke-width", selectedNode && selectedNode.id === n.id ? "2.5" : "1");
+      const title = document.createElementNS("http://www.w3.org/2000/svg", "title");
+      title.textContent = n.layer + ": " + n.label + "\n" + fileRef(n.file, n.line);
+      const text = document.createElementNS("http://www.w3.org/2000/svg", "text");
+      text.setAttribute("x", 9); text.setAttribute("y", 22); text.setAttribute("font-size", "12");
+      text.setAttribute("fill", "#0f172a");
+      text.textContent = n.label.length > 32 ? n.label.slice(0, 31) + "…" : n.label;
+      g.append(rect, text, title);
+      g.addEventListener("click", () => selectNode(n));
+      viewport.append(g);
+    });
+    applyView();
+  }
+  function rx(node, value) { node.setAttribute("rx", value); }
+
+  function applyView() { viewport.setAttribute("transform", `translate(${view.x},${view.y}) scale(${view.k})`); }
+  function zoom(factor) { view.k = Math.min(3, Math.max(0.2, view.k * factor)); applyView(); }
+  function fit() {
+    const nodes = visibleNodes();
+    if (!nodes.length) { view = { x: 20, y: 20, k: 1 }; applyView(); return; }
+    const minX = Math.min(...nodes.map(n => n.x)), maxX = Math.max(...nodes.map(n => n.x + NODE_W));
+    const minY = Math.min(...nodes.map(n => n.y)), maxY = Math.max(...nodes.map(n => n.y + NODE_H));
+    const box = document.getElementById("canvasWrap").getBoundingClientRect();
+    const k = Math.min((box.width - 40) / (maxX - minX + 1), (box.height - 40) / (maxY - minY + 1), 1.2);
+    view = { x: 20 - minX * k, y: 20 - minY * k, k: Math.max(0.2, k) };
+    applyView();
+  }
+
+  function selectNode(node) {
+    selectedNode = node;
+    drawGraph();
+    const panel = clear(document.getElementById("details"));
+    panel.append(el("h3", { text: node.layer }), el("div", { class: "file", text: node.label }), el("p", {}, [el("span", { class: "file", text: fileRef(node.file, node.line) })]));
+    panel.append(kv([["Detail", node.detail], ["Module", moduleName(node.module)], ["Flows through here", node.flows]]));
+    const cls = node.label.includes(".") ? node.label.split(".")[0] : node.label;
+    const item = DATA.catalogue.find(c => c.name === cls && c.type !== "Endpoint");
+    if (item) { panel.append(el("h3", { text: "What this is" }), el("p", { text: item.summary })); }
+    if (node.flows.length) {
+      panel.append(el("h3", { text: "Flows" }));
+      node.flows.forEach(id => {
+        const f = byId(id);
+        panel.append(el("div", { class: "listitem", onclick: () => openFlow(id) }, [el("b", { text: id + "  " }), f ? f.title : ""]));
+      });
+    }
+  }
+  function moduleName(key) { const m = DATA.modules.find(x => x.key === key); return m ? m.name : (key || "none"); }
+
+  // ------------------------------------------------------------------ flows
+  const flowSel = document.getElementById("flowSel");
+  function renderFlowList() {
+    const query = document.getElementById("flowSearch").value.trim().toLowerCase();
+    const list = clear(document.getElementById("flowList"));
+    DATA.flows.filter(f => !query || (f.title + " " + f.module + " " + f.id).toLowerCase().includes(query)).forEach(f => {
+      list.append(el("div", { class: "listitem", "data-id": f.id, onclick: () => openFlow(f.id) }, [
+        el("div", {}, [el("b", { text: f.id + "  " }), f.title]),
+        el("div", { class: "muted", text: moduleName(f.module) + " · " + f.tables.length + " table(s)" }),
+        badge(f.completeness.split(":")[0], completenessKind(f.completeness)),
+      ]));
+    });
+  }
+  function openFlow(id) {
+    const flow = byId(id);
+    if (!flow) return;
+    switchTab("flows");
+    renderFlowList();
+    document.querySelectorAll("#flowList .listitem").forEach(i => i.classList.toggle("sel", i.dataset.id === id));
+    const panel = clear(document.getElementById("flowDetail"));
+    panel.append(el("h2", { text: flow.id + "  " + flow.title }));
+    panel.append(kv([["Module", moduleName(flow.module)], ["Access", flow.auth + (flow.roles.length ? " (roles " + flow.roles.join(", ") + ")" : "")],
+      ["Completeness", flow.completeness], ["Tables written", flow.tables], ["Calling pages", flow.pages], ["Endpoint in", fileRef(flow.file, flow.line)]]));
+    panel.append(el("div", { style: "margin-top:12px" }, [
+      el("button", { class: "btn", text: "Show this flow on the architecture graph", onclick: () => {
+        flowSel.value = id; switchTab("architecture"); drawGraph(); fit(); } })]));
+    panel.append(el("h3", { text: "Steps" }));
+    flow.steps.forEach((s, index) => {
+      panel.append(el("div", { class: "step" }, [
+        el("div", { class: "layer", style: "background:" + FILL[s.layer], text: (index + 1) + ". " + s.layer }),
+        el("div", {}, [el("div", { text: s.label }), el("div", { class: "file", text: fileRef(s.file, s.line) }),
+          el("div", { class: "muted", text: s.detail })]),
+      ]));
+    });
+  }
+  document.getElementById("flowSearch").addEventListener("input", renderFlowList);
+  renderFlowList();
+
+  // ------------------------------------------------------------------ components
+  (function components() {
+    const typeSel = document.getElementById("typeSel");
+    typeSel.append(el("option", { value: "", text: "all types" }));
+    [...new Set(DATA.catalogue.map(c => c.type))].sort().forEach(t => typeSel.append(el("option", { value: t, text: t })));
+    typeSel.addEventListener("change", renderComponents);
+    document.getElementById("compSearch").addEventListener("input", renderComponents);
+    renderComponents();
+  })();
+  function renderComponents() {
+    const type = document.getElementById("typeSel").value;
+    const query = document.getElementById("compSearch").value.trim().toLowerCase();
+    const body = clear(document.getElementById("compRows"));
+    DATA.catalogue.filter(c => (!type || c.type === type) &&
+        (!query || (c.name + " " + c.summary + " " + c.file).toLowerCase().includes(query)))
+      .slice(0, 800).forEach(c => body.append(el("tr", { class: "row", onclick: () => showComponent(c) }, [
+        el("td", {}, [badge(c.type)]), el("td", { text: c.name }), el("td", { text: moduleName(c.module) })])));
+  }
+  function showComponent(c) {
+    const panel = clear(document.getElementById("compDetail"));
+    panel.append(el("h2", { text: c.type + ": " + c.name }), el("p", { text: c.summary }),
+      el("div", { class: "file", text: fileRef(c.file, c.line) }));
+    const pairs = Object.entries(c.details || {}).map(([k, v]) => [k.replace(/_/g, " "), Array.isArray(v) ? v.map(x => typeof x === "object" ? JSON.stringify(x) : x) : (typeof v === "object" ? JSON.stringify(v) : v)]);
+    if (pairs.length) panel.append(el("h3", { text: "Details" }), kv(pairs));
+  }
+
+  // ------------------------------------------------------------------ modules
+  (function modules() {
+    const tab = clear(document.getElementById("tab-modules"));
+    if (!DATA.explanations_requested) {
+      tab.append(el("div", { class: "panel" }, [el("h2", { text: "Module explanations" }),
+        el("p", { class: "muted", text: "Detailed explanations were not requested for this run. Re-run with explanations set to yes to add them. The module list is shown below." })]));
+    }
+    DATA.modules.forEach(m => {
+      const kind = m.status === "Completed" ? "good" : (m.status === "Blocked" ? "bad" : "warn");
+      const header = el("div", { class: "listitem", onclick: () => toggle(body) }, [
+        el("b", { text: m.name + "  " }), badge(m.status, kind), badge(m.flows + " flows"),
+        el("div", { class: "muted", text: "Layers: " + (m.layers.join(", ") || "none") + (m.submodules.length ? " · submodules: " + m.submodules.join(", ") : "") }),
+      ]);
+      const body = el("div", { style: "display:none;padding:8px 10px 14px" });
+      if (m.explanations.length) {
+        m.explanations.forEach(rec => {
+          body.append(el("h3", { text: rec.type + ": " + rec.name + "  (" + rec.module_id + ")" }));
+          SECTIONS.forEach(sec => { body.append(el("h3", { text: sec, class: "muted" }), el("pre", { class: "block", text: rec[sec] || "Not evidenced in repository" })); });
+          if (rec.evidence_gaps && rec.evidence_gaps.length) body.append(el("p", { class: "warn", text: "Evidence gaps: " + rec.evidence_gaps.join(", ") }));
+        });
+      } else {
+        body.append(el("p", { class: "muted", text: "No explanation for this module in this run." }));
+      }
+      if (m.limitations.length) body.append(el("p", { class: "warn", text: "Limitations: " + m.limitations.join(" ") }));
+      tab.append(el("div", { class: "panel", style: "padding:0" }, [header, body]));
+    });
+    function toggle(node) { node.style.display = node.style.display === "none" ? "block" : "none"; }
+  })();
+
+  // ------------------------------------------------------------------ tests & coverage
+  (function tests() {
+    const tab = clear(document.getElementById("tab-tests"));
+    const t = DATA.tests;
+    const rows = Object.entries(t.metrics).map(([k, v]) => [k.replace(/_/g, " "), v.covered, v.total,
+      v.percent === null ? "N/A" : v.percent + "%"]);
+    tab.append(el("div", { class: "panel" }, [el("h2", { text: "Coverage (test design, not execution)" }),
+      el("p", { class: "muted", text: (t.design_vs_execution.note || "") + " " + (t.discovery_completeness || "") }),
+      el("table", {}, [el("thead", {}, [el("tr", {}, ["Dimension", "Covered", "Applicable", "Coverage"].map(h => el("th", { text: h })))]),
+        el("tbody", {}, rows.map(r => el("tr", {}, r.map(c => el("td", { text: String(c) })))))])]));
+    const bySheet = Object.entries(t.by_category).sort();
+    tab.append(el("div", { class: "panel" }, [el("h2", { text: "Test cases by worksheet" }),
+      el("table", {}, bySheet.map(([s, n]) => el("tr", {}, [el("td", { text: s }), el("td", { text: n })])))]));
+    const q = t.quality;
+    tab.append(el("div", { class: "panel" }, [el("h2", { text: "Quality checks" }),
+      kv([["Test cases", q.test_cases], ["Unique IDs", q.unique_ids ? "yes" : "no"],
+          ["Duplicate scenarios left", q.duplicate_scenarios_remaining], ["Duplicates prevented", q.duplicate_candidates_prevented],
+          ["Missing mandatory fields", (q.missing_mandatory_fields || []).length],
+          ["Broken source references", (q.broken_source_references || []).length]])]));
+    const filter = el("input", { placeholder: "filter gaps", style: "min-width:280px" });
+    const gapBody = el("tbody", {});
+    function renderGaps() {
+      const query = filter.value.trim().toLowerCase();
+      clear(gapBody);
+      DATA.gaps.filter(g => !query || (g.type + " " + g.name + " " + g.status + " " + g.module).toLowerCase().includes(query))
+        .slice(0, 400).forEach(g => gapBody.append(el("tr", {}, [el("td", { text: g.type }), el("td", { text: g.name }),
+          el("td", { text: g.module }), el("td", {}, [badge(g.status, g.status === "Not Tested" ? "bad" : "warn")]),
+          el("td", { text: g.action || g.reason })])));
+    }
+    filter.addEventListener("input", renderGaps);
+    tab.append(el("div", { class: "panel" }, [el("h2", { text: "Coverage gaps (" + DATA.gaps.length + ")" }), filter,
+      el("div", { class: "scroll", style: "margin-top:8px" }, [el("table", {}, [el("thead", {}, [el("tr", {}, ["Type", "Name", "Module", "Status", "Recommended action"].map(h => el("th", { text: h })))]), gapBody])])]));
+    renderGaps();
+  })();
+
+  // ------------------------------------------------------------------ limitations
+  (function limits() {
+    const tab = clear(document.getElementById("tab-limits"));
+    tab.append(el("div", { class: "panel" }, [el("h2", { text: "What the analysis could not see" }),
+      el("ul", {}, (DATA.limitations.length ? DATA.limitations : ["None recorded."]).map(x => el("li", { text: x })))]));
+    tab.append(el("div", { class: "panel" }, [el("h2", { text: "Open questions for the owning team" }),
+      el("ul", {}, (DATA.open_questions.length ? DATA.open_questions : ["None recorded."]).map(x => el("li", { text: x })))]));
+    tab.append(el("div", { class: "panel" }, [el("h2", { text: "Secret-like settings (values masked)" }),
+      el("ul", {}, (DATA.secrets.length ? DATA.secrets : [{ file: "none found", line: "", key: "", value: "" }])
+        .map(s => el("li", { text: (s.file || "") + (s.line ? ":" + s.line : "") + "  key " + (s.key || "") + "  value " + (s.value || "") })))]));
+  })();
+
+  drawGraph();
+  fit();
+})();
+</script>
+</body>
+</html>

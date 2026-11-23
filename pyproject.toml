@@ -1,0 +1,31 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "autotest-architect"
+version = "1.0.0"
+description = "AI-assisted application discovery, architecture analysis and QA test-design workbook generator (Claude Code Skill)."
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.10"
+dependencies = [
+    "openpyxl>=3.1,<4",
+    "matplotlib>=3.8,<4",
+    "python-docx>=1.1,<2",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0"]
+
+[project.scripts]
+autotest-architect = "autotest_architect.cli:main"
+
+[tool.setuptools.package-data]
+autotest_architect = ["reporting/*.html", "skill_bundle/*.md", "skill_bundle/references/*.md"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

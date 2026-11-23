@@ -1,0 +1,6 @@
+app:
+  name: crud-flask-demo
+database:
+  url: ${DATABASE_URL}
+auth:
+  secret_key: dev-only-not-for-production

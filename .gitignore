@@ -1,0 +1,11 @@
+__pycache__/
+*.pyc
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+AutoTest_Report/
+*.corrupt.json
+*.tmp
+.venv/
+venv/

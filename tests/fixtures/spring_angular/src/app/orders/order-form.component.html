@@ -1,0 +1,9 @@
+<form [formGroup]="form" (ngSubmit)="save()">
+  <label for="reference">Reference</label>
+  <input id="reference" formControlName="reference" type="text">
+  <label for="quantity">Quantity</label>
+  <input id="quantity" formControlName="quantity" type="number">
+  <label for="notes">Notes</label>
+  <textarea id="notes" formControlName="notes"></textarea>
+  <button type="submit">Submit order</button>
+</form>

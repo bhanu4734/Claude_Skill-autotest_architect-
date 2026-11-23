@@ -1,0 +1,21 @@
+<!doctype html>
+<html>
+<body>
+  <nav>
+    <a href="/employees">Employees</a>
+    <a href="/leave-requests">Leave requests</a>
+  </nav>
+  <form id="employee-form" method="post" action="/api/employees">
+    <label for="full_name">Full name</label>
+    <input id="full_name" name="full_name" type="text" required minlength="2" maxlength="50">
+    <label for="email">Email</label>
+    <input id="email" name="email" type="email" required maxlength="120">
+    <label for="salary">Salary</label>
+    <input id="salary" name="salary" type="number" min="0" max="1000000">
+    <label for="nickname">Nickname</label>
+    <input id="nickname" name="nickname" type="text" maxlength="20">
+    <button type="submit">Save employee</button>
+    <button type="button">Delete</button>
+  </form>
+</body>
+</html>
