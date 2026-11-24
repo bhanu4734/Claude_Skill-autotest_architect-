@@ -165,6 +165,7 @@ def build_module(module: Module, items: list[Evidence], api_calls: list[Evidence
             kind="Screen", description=description,
             source_refs=[f"{item.file}:{item.line}"], operations=ops, api_ids=linked_apis,
             confidence=item.confidence, component=item.data.get("component", ""),
+            props=list(item.data.get("props", [])),
         ))
     for item in by_kind.get("nav", []):
         rec.screens_nav.append({"label": item.data["label"], "path": item.data["path"], "source": f"{item.file}:{item.line}"})

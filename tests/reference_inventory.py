@@ -106,9 +106,9 @@ HELD_OUT = {
         "frontend_routes": set(),
         "known_misses": set(),
     },
-    "go_react_unsupported": {
+    "ruby_react_unsupported": {
         "modules": {"user"},
-        "endpoints": set(),                    # Go is not analysed: no endpoints are expected from this tool
+        "endpoints": set(),                    # Ruby is not analysed: no endpoints are expected from this tool
         "auth_yes": set(),
         "roles": set(),
         "entities": set(),
@@ -117,8 +117,8 @@ HELD_OUT = {
         "workflow_states": set(),
         "secrets": set(),
         "frontend_routes": {"/users"},
-        "limitation_contains": "Go",
-        "known_misses": {"Go backend endpoints (unanalysed language)"},
+        "limitation_contains": "Ruby",
+        "known_misses": {"Ruby backend endpoints (unanalysed language)"},
     },
     "erp_flask_large": {
         "modules": {"sales", "inventory", "hr"},

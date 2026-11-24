@@ -106,14 +106,14 @@ def test_frontend_absent_is_reported_as_limitation(results):
 
 
 def test_unanalysed_languages_are_reported():
-    # fixtures contain no Go/Ruby/PHP; add one in a temp project to confirm the limitation is reported
+    # fixtures contain no Ruby/PHP; add one in a temp project to confirm the limitation is reported
     import tempfile
     with tempfile.TemporaryDirectory() as tmp:
         project = Path(tmp) / "proj"
         project.mkdir()
-        (project / "main.go").write_text("package main\nfunc main(){}\n", encoding="utf-8")
+        (project / "main.rb").write_text("def main\n  puts 1\nend\n", encoding="utf-8")
         result = _run(project, Path(tmp) / "out")
-        assert any("Go" in lim for lim in result.kb.limitations)
+        assert any("Ruby" in lim for lim in result.kb.limitations)
 
 
 def test_read_only_target_and_default_output_excluded(tmp_path):
