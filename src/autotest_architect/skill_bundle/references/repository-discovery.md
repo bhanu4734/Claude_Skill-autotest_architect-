@@ -25,6 +25,11 @@ Source: `src/autotest_architect/discovery/repository_discovery.py`
 - Credential-like settings (password, secret, api key, token, private key), including prefixed names such as
   `DATABASE_PASSWORD`, are reported by file, line and full key name with the value masked as `********`.
   In source code only quoted literals count, so `token = createToken(user)` is not a secret.
+- Secrets in YAML are named by their full path (`spring.datasource.password`); JSON keys such as `"ApiKey"` are found.
+- Frameworks also come from `go.mod` (Gin, Echo, chi, GORM), `pubspec.yaml` (Flutter) and, for stacks not analysed,
+  `Gemfile`, `composer.json` and `Cargo.toml`. Manifests inside test folders are ignored.
+- The sign-in method (JWT, OAuth/OpenID Connect, sessions, Basic, Firebase, Supabase, Keycloak, Cognito) is detected
+  from libraries and code.
 
 ## Entry points, CI and deployment
 - Entry points by name (`main.py`, `manage.py`, `server.js`, `Program.cs`, `*Application.java`).

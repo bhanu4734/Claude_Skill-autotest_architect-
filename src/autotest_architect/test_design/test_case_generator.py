@@ -8,6 +8,7 @@ is marked Requires Clarification and an open question is recorded. Nothing is ex
 """
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 
 from autotest_architect.knowledge_base import KnowledgeBase
@@ -156,15 +157,29 @@ def _screen_tests(ctx: _Ctx) -> list[TestCase]:
         linked = feature.get("api_ids", [])
         consumer_text = (", ".join(f"{a['method']} {a['path']}" for a in ctx.rec.get("apis", []) if a["api_id"] in linked)
                          or "")
+        guard = feature.get("guard", "")
+        if guard and re.search(r"Public|Guest|Anonymous", guard):
+            sign_in = f"Open the browser without signing in (the route guard {guard} allows visitors)."
+        elif guard:
+            sign_in = f"Sign in as a synthetic user that the route guard {guard} lets through."
+        else:
+            sign_in = "Sign in if the screen requires it (no route guard was found in the code)."
         out.append(_base(ctx, scenario=f"Verify screen {path} loads and shows its data",
                          category="Functional", priority="High", severity="Medium",
-                         steps=["Sign in if the screen requires it.", f"Navigate to {path}.",
+                         steps=[sign_in, f"Navigate to {path}.",
                                 "Observe the displayed content and any loading state."],
                          expected=(f"Screen {path} renders without errors and shows the data returned by: {consumer_text}."
                                    if consumer_text else
                                    f"Screen {path} renders without errors. No data call is found in its source, so only rendering is checked."),
                          source=source, feature=feature, feasibility="Medium",
                          related_api=consumer_text if linked else ""))
+        if guard and not re.search(r"Public|Guest|Anonymous", guard):
+            out.append(_base(ctx, scenario=f"Verify screen {path} is not shown to a visitor who is not signed in",
+                             category="Authentication", priority="High", severity="High",
+                             steps=["Sign out, or open a private browser window.", f"Navigate to {path}."],
+                             expected=f"The route guard {guard} does not show {path}; the visitor is sent to the "
+                                      "sign-in screen or sees an access message.",
+                             source=source, feature=feature, feasibility="High"))
         label = nav.get(path)
         if label:
             out.append(_base(ctx, scenario=f"Verify navigation link '{label}' opens {path}",
@@ -192,14 +207,24 @@ def _api_tests(ctx: _Ctx) -> list[TestCase]:
         feature = _feature_for_api(ctx.rec, api["api_id"])
         status = api.get("status_code")
         mutating = api["method"] in ("POST", "PUT", "PATCH", "DELETE", "ANY")
-        expected_success = (f"Request is accepted and returns a success response with status {status}."
+        roles = api.get("roles", [])
+        auth = api.get("auth_required", "Not evidenced")
+        if auth == "No":
+            sign_in = "No sign-in is needed: send the request without a session token."
+        elif roles:
+            sign_in = f"Sign in as a synthetic user with role {' or '.join(roles)} and keep its session token."
+        elif auth == "Yes":
+            sign_in = "Sign in as any synthetic user and keep its session token."
+        else:
+            sign_in = "Sign in as a synthetic user if the endpoint requires it (the code does not say)."
+        expected_success = (f"Request to {endpoint} is accepted and returns status {status} with the expected body."
                             if status else f"Request to {endpoint} is accepted and returns a 2xx success response. "
                                             "The exact status code is not declared in source; confirm it.")
         test_data = "Synthetic payload that satisfies every mandatory field." if mutating else "No request body."
         out.append(_base(ctx, scenario=f"Verify {endpoint} accepts a valid request", category="API",
                          priority="High", severity="High",
-                         steps=["Obtain a valid synthetic session token for the required role.",
-                                f"Send {endpoint} with the synthetic payload.", "Check the status code and response body."],
+                         steps=[sign_in, f"Send {endpoint} with the synthetic payload.",
+                                "Check the status code and response body."],
                          expected=expected_success, source=source, feature=feature,
                          related_api=endpoint, test_data=test_data, feasibility="High",
                          links={"features": [feature["feature_id"]] if feature else [], "fields": [],
@@ -208,7 +233,7 @@ def _api_tests(ctx: _Ctx) -> list[TestCase]:
         if mutating and ctx.rec.get("fields"):
             out.append(_base(ctx, scenario=f"Verify {endpoint} rejects an invalid payload", category="API negative",
                              priority="High", severity="High",
-                             steps=["Obtain a valid synthetic session token.",
+                             steps=[sign_in,
                                     f"Send {endpoint} with a payload missing a mandatory field or with a wrong data type.",
                                     "Check the status code and whether any record changed."],
                              expected=f"Request to {endpoint} is rejected with a client error (4xx) and no data is changed.",
@@ -225,6 +250,17 @@ def _api_tests(ctx: _Ctx) -> list[TestCase]:
                              source=source, feature=feature, related_api=endpoint, feasibility="High",
                              links={"features": [feature["feature_id"]] if feature else [], "fields": [],
                                     "apis": [api["api_id"]], "rules": [], "workflows": [], "entities": [], "integrations": []}))
+        elif api["auth_required"] == "No":
+            rule_at = f" (public by the rule at {api['auth_source']})" if api.get("auth_source") else ""
+            out.append(_base(ctx, scenario=f"Verify {endpoint} works without signing in", category="Authentication",
+                             priority="High", severity="High",
+                             steps=[f"Send a valid {endpoint} request without any session token.",
+                                    "Check the status code and the response body."],
+                             expected=f"Request to {endpoint} is accepted without a token{rule_at}; the response is the "
+                                      f"same as for a signed-in user, and no 401 or 403 is returned.",
+                             source=source, feature=feature, related_api=endpoint, feasibility="High",
+                             links={"features": [feature["feature_id"]] if feature else [], "fields": [],
+                                    "apis": [api["api_id"]], "rules": [], "workflows": [], "entities": [], "integrations": []}))
         else:
             question = (f"{endpoint}: no authentication evidence in source; confirm expected status for an "
                         f"unauthenticated request.")
@@ -237,12 +273,22 @@ def _api_tests(ctx: _Ctx) -> list[TestCase]:
                              questions=[question],
                              links={"features": [feature["feature_id"]] if feature else [], "fields": [],
                                     "apis": [api["api_id"]], "rules": [], "workflows": [], "entities": [], "integrations": []}))
-        for role in api.get("roles", [])[:2]:
-            out.append(_base(ctx, scenario=f"Verify {endpoint} rejects a user without role '{role}'",
+        if api.get("denied"):  # denyAll(): nobody may call it
+            out.append(_base(ctx, scenario=f"Verify {endpoint} is refused to every user", category="Authorization",
+                             priority="Critical", severity="Critical",
+                             steps=["Sign in as a synthetic user with the widest role available.", f"Send {endpoint}."],
+                             expected=f"Request to {endpoint} is rejected with 403 Forbidden for every user (denyAll).",
+                             source=source, feature=feature, related_api=endpoint, feasibility="High",
+                             links={"features": [feature["feature_id"]] if feature else [], "fields": [],
+                                    "apis": [api["api_id"]], "rules": [], "workflows": [], "entities": [], "integrations": []}))
+        if roles:  # any one of the listed roles is allowed, so the refused user is one with none of them
+            allowed = " or ".join(roles)
+            out.append(_base(ctx, scenario=f"Verify {endpoint} rejects a signed-in user who is not {allowed}",
                              category="Authorization", priority="Critical", severity="Critical",
-                             steps=[f"Sign in as a synthetic user without role '{role}'.", f"Send {endpoint}.",
-                                    "Check the status code."],
-                             expected=f"Request to {endpoint} is rejected with 403 Forbidden for this role and no data is changed.",
+                             steps=[f"Sign in as a synthetic user whose role is none of: {', '.join(roles)}.",
+                                    f"Send {endpoint}.", "Check the status code."],
+                             expected=f"Request to {endpoint} is rejected with 403 Forbidden because the user is not "
+                                      f"{allowed}, and no data is changed.",
                              source=source, feature=feature, related_api=endpoint, feasibility="High",
                              links={"features": [feature["feature_id"]] if feature else [], "fields": [],
                                     "apis": [api["api_id"]], "rules": [], "workflows": [], "entities": [], "integrations": []}))
@@ -250,6 +296,9 @@ def _api_tests(ctx: _Ctx) -> list[TestCase]:
 
 
 # ----------------------------------------------------------------------------- fields
+STYLE_PROPS = frozenset({"style", "className", "class", "sx", "css", "ref", "key", "variant", "size", "color"})
+
+
 def _component_prop_tests(ctx: _Ctx) -> list[TestCase]:
     """One functional test per prop a UI component receives: the value passed in must be the value shown."""
     out: list[TestCase] = []
@@ -257,13 +306,26 @@ def _component_prop_tests(ctx: _Ctx) -> list[TestCase]:
         component = feature.get("component") or feature.get("name", "component")
         source = (feature.get("source_refs") or [""])[0]
         for prop in feature.get("props", []):
-            out.append(_base(ctx, scenario=f"Verify {component} shows the value of prop '{prop}'", category="Functional",
-                             priority="Medium", severity="Medium",
-                             steps=[f"Render {component} with a synthetic value for '{prop}'.",
-                                    "Check the rendered output."],
-                             expected=f"{component} renders the value passed in '{prop}' in its output.",
-                             source=source, feature=feature,
-                             test_data=f"Synthetic value for '{prop}'.", feasibility="High"))
+            if prop in STYLE_PROPS:
+                continue  # styling props change the look, not a value a tester can read
+            if prop.startswith("on") and prop[2:3].isupper():  # an event handler: it must be called, once
+                scenario = f"Verify {component} calls '{prop}' when the user acts on it"
+                steps = [f"Render {component} with a test function as '{prop}'.", "Perform the user action once."]
+                expected = f"The function passed as '{prop}' is called exactly once."
+                data = f"A test function for '{prop}'."
+            elif prop == "children":
+                scenario = f"Verify {component} renders the content placed inside it"
+                steps = [f"Render {component} with synthetic text inside it.", "Check the rendered output."]
+                expected = f"{component} shows the synthetic text that was placed inside it."
+                data = "Synthetic text as children."
+            else:
+                scenario = f"Verify {component} shows the value of prop '{prop}'"
+                steps = [f"Render {component} with a synthetic value for '{prop}'.", "Check the rendered output."]
+                expected = f"{component} renders the value passed in '{prop}' in its output."
+                data = f"Synthetic value for '{prop}'."
+            out.append(_base(ctx, scenario=scenario, category="Functional", priority="Medium", severity="Medium",
+                             steps=steps, expected=expected, source=source, feature=feature,
+                             test_data=data, feasibility="High"))
     return out
 
 
@@ -460,7 +522,7 @@ def _rule_tests(ctx: _Ctx) -> list[TestCase]:
         text = rule["text"].strip().rstrip(":. ")  # display form: "Email already registered:" -> "Email already registered"
         link = {"features": [], "fields": [], "apis": [], "rules": [rule["rule_id"]], "workflows": [],
                 "entities": [], "integrations": []}
-        out.append(_base(ctx, scenario=f"Verify business rule: {rule['text']}",
+        out.append(_base(ctx, scenario=f"Verify business rule: {text}",
                          category="Negative" if is_exception else "Functional",
                          priority="High" if is_exception else "Medium", severity="High" if is_exception else "Medium",
                          steps=[f"Prepare a synthetic input that breaks the rule: {text}",

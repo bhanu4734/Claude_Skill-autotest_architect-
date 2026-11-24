@@ -29,3 +29,12 @@ constraints that exist. A table with no constraints is marked Not Applicable for
 - Migrations are not replayed; the current definition in source is used.
 - Views, stored procedures and triggers are not analysed.
 - Database connections and credentials are never read. Connection strings are reported only as masked secrets.
+
+## Naming and merging
+- JPA: a class without `@Table` uses Spring Boot's default name in snake case (`SalesOrderItem` -> `sales_order_item`);
+  fields become snake-case columns; `@Transient`, collections and `@OneToMany` are not columns; `@ManyToOne` gives a
+  foreign key to the referenced class's table. Kotlin `data class` entities are read from their constructor.
+- SQL: constraints added later with `ALTER TABLE ... ADD CONSTRAINT/UNIQUE/PRIMARY KEY` are read.
+- One table described by a class and by SQL (`Category` and `categories`) is one table: constraints are merged, the
+  class name and the SQL table name are kept. Different tables that share words (`purchase_orders`,
+  `purchase_order_items`) stay apart.

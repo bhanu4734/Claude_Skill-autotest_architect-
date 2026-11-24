@@ -76,6 +76,11 @@ def _emit_entity(evidence: list[Evidence], rel: str, text: str, match: re.Match)
 
 
 def normalize_table(name: str) -> str:
-    """GORM default: the struct name in snake case, pluralised (Order -> orders, OrderItem -> order_items)."""
+    """GORM default: the struct name in snake case, pluralised (Order -> orders, OrderItem -> order_items,
+    Category -> categories, Address -> addresses, Box -> boxes)."""
     snake = _snake(name)
-    return snake if snake.endswith("s") else snake + "s"
+    if re.search(r"[^aeiou]y$", snake):
+        return snake[:-1] + "ies"
+    if re.search(r"(s|x|z|ch|sh)$", snake):
+        return snake + "es"
+    return snake + "s"

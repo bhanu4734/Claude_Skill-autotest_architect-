@@ -26,6 +26,18 @@ Sources: `src/autotest_architect/discovery/frontend_discovery.py`, `dart_discove
 
 ## Rules
 - A page joins the module of the endpoint it calls (shared API path). Otherwise its folder or file name decides.
+- The page a route renders is the innermost component: `element={<PublicRoute><Login /></PublicRoute>}` renders Login.
+- A path built with a variable (`/products/${id}`) keeps the parameter, so it matches `GET /products/{id}` and not `GET /products`.
+- Calling pages are exact: when calls go through a service object (`productsAPI.getLowStock()` in `services/api.js`),
+  a page counts only when it calls that function on that object. A shared wrapper (an auth context with `login()`)
+  is followed to every routed page that calls the same function.
+- A reusable component with props (Card, Button) is a component, not a screen: it gets prop tests, not screen tests.
+- Any API client name is recognised (`api`, `apiClient`, `axiosInstance`, `request`, `http`, `this.httpClient`), as are
+  `fetch(BASE + '/x')` and `axios({ url, method })`. Server code (`router.get('/x', handler)`) is never a client call.
+- A call and an endpoint match even when one side includes an `/api` or version prefix (axios `baseURL`, Spring
+  `context-path`).
+- Route guards are recorded (`<PrivateRoute>`, `<RequireAuth>`, Angular `canActivate`, Vue `meta.requiresAuth`); a
+  `Public`/`Guest` guard means no sign-in.
 - Pages whose file name says nothing about the business area (index.html, App.jsx) join "Application shell".
 - Only real routes (starting with `/`) are reported as screens.
 - Angular TypeScript files are frontend evidence. Their HTTP calls are never read as server routes.

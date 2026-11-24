@@ -22,6 +22,19 @@ POST to an action path below a resource (`/{id}/approve`) is **Custom action**, 
 - `No`: the source declares anonymous access (`[AllowAnonymous]`, `AllowAny`).
 - `Not evidenced`: no declaration found. The workbook asks the team to confirm the expected behaviour; it does not assume.
 - Roles come from role decorators and checks (`@Roles('admin')`, `Authorize(Roles="Admin")`, `hasRole('X')`).
+- Spring Security: a class-level `@PreAuthorize` applies to every handler of the controller. The central
+  `SecurityFilterChain` rules (`requestMatchers(...).permitAll()`, `.hasAnyRole(...)`, `.authenticated()`,
+  `.anyRequest()...`) are read in order and the first rule that matches the method and path decides. The rule's file
+  and line are kept, so the report can say where access is decided. An annotation on the handler is more specific and wins.
+- Spring also reads `@PreAuthorize("permitAll()")` (public), `hasAnyRole('A','B')` lists, `@Secured({...})`,
+  `.access(...)`, `web.ignoring()` (public paths), `denyAll()` (nobody may call it) and the Kotlin `authorize(...)` DSL.
+  Role names lose Spring's `ROLE_` prefix.
+
+## Success status
+The status a handler answers with is read when the code says it: `@ResponseStatus(HttpStatus.CREATED)`,
+`ResponseEntity.created/noContent/status/ok`, Spring handlers without `ResponseEntity` (200), Express
+`res.status(201)`, Flask `return body, 201`, FastAPI `status_code=` (else 200), NestJS (POST 201, others 200, or
+`@HttpCode`), ASP.NET `CreatedAtAction`/`NoContent`/`Ok`. Tests then expect that exact code.
 
 ## Validation constraints (DTOs and schemas)
 - Python pydantic: `Field(..., min_length, max_length, ge, le)`.

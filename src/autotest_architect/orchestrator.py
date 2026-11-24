@@ -9,12 +9,12 @@ Stages (each one is a checkpoint in progress_manifest.json):
   6. documentation             module explanations (only when requested)
   7. test-design               test cases and traceability
   8. coverage                  coverage statuses, metrics, duplicates, gaps
-  9. reporting                 17-sheet workbook and validation
+  9. reporting                 8-sheet workbook (reopened and validated), interactive report, Word document
 """
 from __future__ import annotations
 
+import hashlib
 import re
-
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -40,7 +40,7 @@ from autotest_architect.test_design.test_case_generator import generate_test_cas
 from autotest_architect.discovery.common import Evidence
 from autotest_architect.discovery.database_discovery import scan_database
 from autotest_architect.discovery.frontend_discovery import scan_frontend
-from autotest_architect.discovery.module_builder import ModuleRecords, build_module
+from autotest_architect.discovery.module_builder import ModuleRecords, build_module, route_key
 from autotest_architect.discovery.module_mapper import assign_modules, build_module_catalog
 from autotest_architect.discovery.repository_discovery import ProjectInventory, scan_repository
 from autotest_architect.discovery.structure_analysis import scan_structure
@@ -119,7 +119,7 @@ class Orchestrator:
             "ci_files": inventory.ci_files, "deployment_files": inventory.deployment_files,
             "test_files": inventory.test_files, "diagram_candidates": inventory.diagram_candidates,
             "env_variables": sorted(inventory.env_variables), "compose_services": inventory.compose_services,
-            "file_count": len(inventory.files),
+            "file_count": len(inventory.files), "auth_mechanisms": inventory.auth_mechanisms,
         }
         kb.secret_findings = inventory.secret_findings
         kb.limitations.extend(inventory.limitations)
@@ -160,39 +160,54 @@ class Orchestrator:
 
         # 4. sequential module processing -----------------------------------------------------
         sha_by_file = {f.rel: f.sha256 for f in inventory.files}
-        previous_records = (previous or {}).get("module_records", {}) if previous else {}
+        fingerprint = analysis_fingerprint()
+        same_code = bool(previous) and (previous or {}).get("run", {}).get("analysis_fingerprint") == fingerprint
+        if resumed and not same_code:
+            log.info("AutoTest Architect changed since the last run: every module is analysed again")
+        previous_records = (previous or {}).get("module_records", {}) if same_code else {}
+        kb.run["analysis_fingerprint"] = fingerprint
         by_module: dict[str, list[Evidence]] = {}
         for item in evidence:
             if item.module_key:
                 by_module.setdefault(item.module_key, []).append(item)
         api_call_files = {c.file for c in api_calls}
+        hashes_by_key: dict[str, dict[str, str]] = {}
+        all_endpoints = {(e.data["method"], route_key(e.data["path"])): e.module_key for e in evidence if e.kind == "endpoint"}
         records_by_key: dict[str, ModuleRecords] = {}
         for module in modules:
             items = by_module.get(module.key, [])
-            hash_files = set(module.source_files) | api_call_files
+            # files whose change can change this module: its own files, the client calls, and the files that decide
+            # its access rules (a central SecurityConfig is not one of the module's files)
+            rule_files = {e.data["auth_source"].rsplit(":", 1)[0] for e in items
+                          if e.kind == "endpoint" and e.data.get("auth_source")}
+            hash_files = set(module.source_files) | api_call_files | rule_files
             hashes = {f: sha_by_file.get(f, "") for f in sorted(hash_files)}
-            if progress.is_reusable(module.key, hashes) and module.key in previous_records:
-                rec = records_from_dict(previous_records[module.key])
+            stored = previous_records.get(module.key)
+            if stored and progress.is_reusable(module.key, hashes) and stored.get("file_hashes") == hashes:
+                rec = records_from_dict(stored)
                 result.reused_modules.append(module.key)
                 log.info("Reused completed module %s", module.key)
             else:
-                module_limits = [lim for lim in backend_limits if any(lim.endswith(f) for f in module.source_files)]
-                rec = build_module(module, items, api_calls, project_layers, module_limits)
+                module_limits = [lim for lim in backend_limits if any(f in lim for f in module.source_files)]
+                rec = build_module(module, items, api_calls, project_layers, module_limits, all_endpoints)
                 result.processed_modules.append(module.key)
                 log.info("Processed module %s: %s (%s)", module.key, rec.status, rec.counts())
             module.status = rec.status
             module.limitations = list(rec.limitations)
             records_by_key[module.key] = rec
+            hashes_by_key[module.key] = hashes
             progress.set_module(module.key, rec.status, hashes, rec.counts(), rec.open_questions)
             progress.checkpoint(f"module:{module.key}", {"status": rec.status})
         result.stages.append("module-processing")
-        _summarise_module_gaps(kb, modules)
         # a module with no endpoint, screen or table is not a module: it is reported as a limitation, not listed
-        modules[:] = [m for m in modules if m.status != "Blocked" or records_by_key[m.key].client_calls]
+        blocked = [m for m in modules if m.status == "Blocked" and not records_by_key[m.key].client_calls]
+        modules[:] = [m for m in modules if m not in blocked]
         kb.modules = modules
+        _summarise_module_gaps(kb, modules, blocked)
 
         kept = {m.key for m in modules}
-        kb.module_records = {key: rec.to_dict() for key, rec in records_by_key.items() if key in kept}
+        kb.module_records = {key: {**rec.to_dict(), "file_hashes": hashes_by_key[key]}
+                             for key, rec in records_by_key.items() if key in kept}
         kb.open_questions = sorted({q for rec in records_by_key.values() for q in rec.open_questions})
         kb.run.update({"modules_reused": result.reused_modules, "modules_processed": result.processed_modules})
 
@@ -216,7 +231,7 @@ class Orchestrator:
         result.stages.append("architecture")
 
         # 5b. exact flows and the component catalogue ----------------------------------------------
-        kb.flows = build_flows(kb.evidence)
+        kb.flows = build_flows(kb.evidence, self.config.project_root)
         kb.catalogue = build_catalogue(kb)
         kb.diagrams.update(write_module_diagrams(kb, self.config.architecture_dir))  # needs the flows
         progress.checkpoint("flows", {"flows": len(kb.flows), "components": len(kb.catalogue)})
@@ -290,21 +305,36 @@ def _project_layers(inventory: ProjectInventory, evidence: list[Evidence]) -> se
 LAYER_GAP = re.compile(r"No (backend|database|frontend) evidence attached")
 
 
-def _summarise_module_gaps(kb: KnowledgeBase, modules) -> None:
-    """One limitation line per gap type, instead of one line per module. The per-module detail stays in each module."""
+def analysis_fingerprint() -> str:
+    """A hash of this package's analysis code. A record from a run made by different code is never reused, because the
+    same files can give a different result once the analysis itself has changed."""
+    package = Path(__file__).resolve().parent
+    digest = hashlib.sha256(__version__.encode())
+    for path in sorted(package.rglob("*.py")):
+        if "skill_bundle" in path.parts:
+            continue
+        digest.update(path.relative_to(package).as_posix().encode())
+        digest.update(path.read_bytes())
+    return digest.hexdigest()[:16]
+
+
+def _summarise_module_gaps(kb: KnowledgeBase, modules, blocked_modules=()) -> None:
+    """One limitation line per gap type, instead of one line per module. The per-module detail stays in each module.
+    Only listed modules are named; modules that were not listed get their own line."""
     by_layer: dict[str, list[str]] = {"backend": [], "database": [], "frontend": []}
-    blocked = []
+    blocked = [m.name for m in blocked_modules]
     for module in modules:
         for limitation in module.limitations:
             found = LAYER_GAP.search(limitation)
             if found:
                 by_layer[found.group(1)].append(module.name)
-        if module.status == "Blocked":
-            blocked.append(module.name)
     for layer, names in by_layer.items():
         if names:
+            count = f"1 business area has" if len(names) == 1 else f"{len(names)} business areas have"
+            own = "its own" if len(names) == 1 else "their own"
+            what = {"database": f"no table of {own}", "frontend": "no screen or form"}.get(layer, f"no {layer} code")
             kb.limitations.append(
-                f"{len(names)} module(s) have no {layer} evidence in the code, so their {layer} part is not described: "
+                f"{count} {what}, so that part is not described: "
                 + ", ".join(names[:12]) + (" and more" if len(names) > 12 else ""))
     if blocked:
         kb.limitations.append("Not listed as modules, because no endpoint, screen or table was found for them: "

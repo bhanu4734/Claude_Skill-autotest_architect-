@@ -7,7 +7,7 @@ replaced by CSV or another format. If the file is open in Excel, the run stops a
 
 | # | Worksheet | Contents |
 |---|---|---|
-| 1 | Summary | How to use the workbook; "Read first" limitations; key numbers; design coverage; links to every sheet |
+| 1 | Summary | Dashboard: number tiles, "Read first" notes, design coverage with data bars, a native chart of test cases by category, key numbers, links to every sheet |
 | 2 | Modules & Fields | Section A: one row per module (status, layers, counts). Section B: every form field with its constraints |
 | 3 | Flows & Architecture | Section A: one flow per endpoint, from page to table. Then relationships, module dependencies, comparison with a supplied diagram, and the embedded pictures |
 | 4 | Components | Every class, page, endpoint, table and outside service, each with a summary from the code |
@@ -22,8 +22,10 @@ Detailed Steps, Expected Result, Test Category, Priority, Severity, Source Refer
 Automation Feasibility, Execution Status (always "Not Executed"). The Module cell links to the module's row.
 
 ## Formatting
-Header row frozen and filters on each main table, wrapped text, status colours for status, priority, severity and
-completeness, and internal links (summary index, module cells, endpoint names in Components to their flow).
+A dark title banner on every sheet, blue section headings, a dark header row with banded rows, coloured tabs, set
+column widths, landscape printing fitted to the page width. Header row frozen and filters on each main table, wrapped
+text, status colours (always next to the status text) for status, priority, severity and completeness, and internal
+links (summary index, module cells, endpoint names in Components to their flow).
 
 ## Validation
 After writing, the file is reopened and checked: the eight sheets in order, the test header, unique test IDs, every

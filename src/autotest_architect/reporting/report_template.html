@@ -6,105 +6,324 @@
 <title>AutoTest Architect report</title>
 <style>
   :root {
-    --ink: #1f2937; --muted: #6b7280; --line: #e5e7eb; --panel: #ffffff; --page: #f6f7f9;
-    --accent: #2563eb; --good: #15803d; --warn: #b45309; --bad: #b91c1c;
-    --c-page: #dbeafe; --c-endpoint: #fef3c7; --c-controller: #fce7f3; --c-service: #e0e7ff;
-    --c-repository: #dcfce7; --c-table: #ffedd5; --c-external: #f3e8ff;
+    color-scheme: light;
+    --page: #f4f5f7; --surface: #ffffff; --surface-2: #f8f9fb; --ink: #0f1115; --ink-2: #52514e; --muted: #898781;
+    --line: #e4e5e9; --line-2: #eef0f3; --accent: #2a78d6; --accent-ink: #1c5cab; --accent-wash: #e8f1fc;
+    --track: #eef0f3; --shadow: 0 1px 2px rgba(15, 17, 21, .05), 0 1px 3px rgba(15, 17, 21, .04);
+    --side: #0f172a; --side-ink: #cbd5e1; --side-muted: #64748b; --side-active: #1e293b;
+    --good: #0ca30c; --good-ink: #006300; --good-wash: #e7f6e7;
+    --warn: #fab219; --warn-ink: #8a5a00; --warn-wash: #fff4dc;
+    --bad: #d03b3b; --bad-ink: #a32323; --bad-wash: #fbe9e9;
+    --c-Page: #dbeafe; --c-Endpoint: #fef3c7; --c-Controller: #fce7f3; --c-Service: #e0e7ff;
+    --c-Repository: #dcfce7; --c-Table: #ffedd5; --c-External: #f3e8ff;
+    --d-Page: #3b82f6; --d-Endpoint: #d97706; --d-Controller: #db2777; --d-Service: #6366f1;
+    --d-Repository: #16a34a; --d-Table: #ea580c; --d-External: #9333ea;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:where(:not([data-theme="light"])) {
+      color-scheme: dark;
+      --page: #0d0d0d; --surface: #1a1a19; --surface-2: #222220; --ink: #f0efec; --ink-2: #c3c2b7; --muted: #898781;
+      --line: #2c2c2a; --line-2: #252523; --accent: #3987e5; --accent-ink: #86b6ef; --accent-wash: #16263a;
+      --track: #2c2c2a; --shadow: none;
+      --side: #111111; --side-ink: #c3c2b7; --side-muted: #6b6a66; --side-active: #222220;
+      --good-ink: #0ca30c; --good-wash: #142614; --warn-ink: #fab219; --warn-wash: #2e2410; --bad-ink: #e66767; --bad-wash: #301818;
+      --c-Page: #1b2a40; --c-Endpoint: #3a2e10; --c-Controller: #3a1a2a; --c-Service: #23244a;
+      --c-Repository: #15301d; --c-Table: #3a2414; --c-External: #2e1f42;
+    }
+  }
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+    --page: #0d0d0d; --surface: #1a1a19; --surface-2: #222220; --ink: #f0efec; --ink-2: #c3c2b7; --muted: #898781;
+    --line: #2c2c2a; --line-2: #252523; --accent: #3987e5; --accent-ink: #86b6ef; --accent-wash: #16263a;
+    --track: #2c2c2a; --shadow: none;
+    --side: #111111; --side-ink: #c3c2b7; --side-muted: #6b6a66; --side-active: #222220;
+    --good-ink: #0ca30c; --good-wash: #142614; --warn-ink: #fab219; --warn-wash: #2e2410; --bad-ink: #e66767; --bad-wash: #301818;
+    --c-Page: #1b2a40; --c-Endpoint: #3a2e10; --c-Controller: #3a1a2a; --c-Service: #23244a;
+    --c-Repository: #15301d; --c-Table: #3a2414; --c-External: #2e1f42;
   }
   * { box-sizing: border-box; }
-  body { margin: 0; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: var(--ink);
-         background: var(--page); font-size: 14px; line-height: 1.5; }
-  header { background: #111827; color: #fff; padding: 16px 24px; }
-  header h1 { font-size: 17px; margin: 0; font-weight: 600; }
-  header .meta { color: #9ca3af; font-size: 12px; margin-top: 2px; }
-  nav { background: #fff; border-bottom: 1px solid var(--line); padding: 0 16px; position: sticky; top: 0; z-index: 5;
-        display: flex; flex-wrap: wrap; gap: 4px; }
-  nav button { border: 0; background: none; padding: 12px 14px; cursor: pointer; color: var(--muted); font: inherit;
-               border-bottom: 2px solid transparent; }
-  nav button.active { color: var(--ink); border-bottom-color: var(--accent); font-weight: 600; }
-  main { max-width: 1200px; margin: 0 auto; padding: 22px 24px 48px; }
+  html, body { margin: 0; }
+  body { font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: var(--ink); background: var(--page);
+         font-size: 14px; line-height: 1.5; }
+  svg.i { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round;
+          stroke-linejoin: round; flex: none; }
+
+  /* ---------------------------------------------------------------- shell */
+  .app { display: grid; grid-template-columns: 232px minmax(0, 1fr); min-height: 100vh; }
+  .side { background: var(--side); color: var(--side-ink); display: flex; flex-direction: column; position: sticky; top: 0;
+          height: 100vh; padding: 18px 12px; }
+  .brand { display: flex; align-items: center; gap: 10px; padding: 4px 8px 18px; }
+  .brand .logo { width: 32px; height: 32px; border-radius: 9px; background: var(--accent); display: grid; place-items: center;
+                 color: #fff; font-weight: 700; font-size: 13px; }
+  .brand b { color: #fff; font-size: 14px; display: block; line-height: 1.2; }
+  .brand span { color: var(--side-muted); font-size: 11.5px; display: block; max-width: 150px; overflow: hidden;
+                text-overflow: ellipsis; white-space: nowrap; }
+  .nav { display: flex; flex-direction: column; gap: 2px; }
+  .nav button { display: flex; align-items: center; gap: 10px; width: 100%; border: 0; background: none; color: var(--side-ink);
+                font: inherit; font-size: 13.5px; padding: 9px 10px; border-radius: 8px; cursor: pointer; text-align: left; }
+  .nav button:hover { background: var(--side-active); color: #fff; }
+  .nav button.active { background: var(--side-active); color: #fff; box-shadow: inset 3px 0 0 var(--accent); }
+  .nav .count { margin-left: auto; font-size: 11px; color: var(--side-muted); }
+  .side-foot { margin-top: auto; font-size: 11.5px; color: var(--side-muted); padding: 10px 8px 0; border-top: 1px solid #1e293b; }
+  .side-foot div { margin-top: 3px; }
+  .main { min-width: 0; display: flex; flex-direction: column; }
+  .top { position: sticky; top: 0; z-index: 10; background: var(--surface); border-bottom: 1px solid var(--line);
+         display: flex; align-items: center; gap: 16px; padding: 12px 28px; }
+  .top h1 { font-size: 17px; margin: 0; font-weight: 650; }
+  .top .crumb { font-size: 12px; color: var(--muted); }
+  .top .grow { flex: 1; }
+  .search { position: relative; width: min(360px, 40vw); }
+  .search input { padding-left: 34px; }
+  .search svg { position: absolute; left: 10px; top: 9px; color: var(--muted); width: 16px; height: 16px; }
+  .results { position: absolute; top: 40px; left: 0; right: 0; background: var(--surface); border: 1px solid var(--line);
+             border-radius: 10px; box-shadow: 0 10px 30px rgba(0, 0, 0, .12); max-height: 360px; overflow: auto; display: none; }
+  .results.open { display: block; }
+  .results .r { padding: 8px 12px; cursor: pointer; display: flex; gap: 10px; align-items: baseline; }
+  .results .r:hover { background: var(--surface-2); }
+  .results .r small { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .04em; width: 64px; flex: none; }
+  .icon-btn { border: 1px solid var(--line); background: var(--surface); color: var(--ink-2); border-radius: 8px; width: 36px;
+              height: 36px; display: grid; place-items: center; cursor: pointer; }
+  .icon-btn:hover { color: var(--ink); background: var(--surface-2); }
+  main { padding: 24px 28px 56px; max-width: 1440px; width: 100%; }
   section.tab { display: none; }
   section.tab.active { display: block; }
-  h2 { font-size: 16px; margin: 0 0 10px; font-weight: 600; }
-  h3 { font-size: 14px; margin: 16px 0 6px; font-weight: 600; }
-  .muted { color: var(--muted); }
-  .good { color: var(--good); } .warn { color: var(--warn); } .bad { color: var(--bad); }
-  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; }
-  .grid { display: grid; gap: 12px; }
-  .stats { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); margin-bottom: 16px; }
-  .stat .n { font-size: 24px; font-weight: 600; }
-  .stat .l { color: var(--muted); font-size: 12px; }
-  .chain { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 10px 0 4px; }
-  .step { border-radius: 8px; padding: 7px 10px; font-size: 12.5px; border: 1px solid #d1d5db; max-width: 260px;
-          cursor: pointer; background: #fff; }
-  .step:hover { border-color: var(--accent); }
-  .step small { display: block; color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .03em; }
-  .arrow { color: #9ca3af; font-size: 16px; }
-  .k-Page { background: var(--c-page); } .k-Endpoint { background: var(--c-endpoint); }
-  .k-Controller { background: var(--c-controller); } .k-Service { background: var(--c-service); }
-  .k-Repository { background: var(--c-repository); } .k-Table { background: var(--c-table); }
-  .k-External { background: var(--c-external); }
-  .flow { padding: 14px 0; border-bottom: 1px solid var(--line); }
-  .flow:last-child { border-bottom: 0; }
-  .badge { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 11px; background: #e5e7eb; color: #374151; }
-  .badge.good { background: #dcfce7; color: var(--good); } .badge.warn { background: #fef3c7; color: var(--warn); }
-  .badge.bad { background: #fee2e2; color: var(--bad); }
-  .split { display: grid; grid-template-columns: 280px 1fr; gap: 16px; align-items: start; }
-  .list { max-height: 72vh; overflow: auto; }
-  .item { padding: 10px 12px; border-bottom: 1px solid var(--line); cursor: pointer; border-radius: 6px; }
-  .item:hover { background: #f3f4f6; }
-  .item.sel { background: #e0ecff; }
-  input, select { font: inherit; padding: 7px 10px; border: 1px solid #d1d5db; border-radius: 8px; background: #fff; }
-  input { width: 100%; }
-  table { width: 100%; border-collapse: collapse; background: #fff; }
-  th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); vertical-align: top; font-size: 13px; }
-  th { background: #f9fafb; font-weight: 600; color: #374151; }
-  .file { font-family: ui-monospace, Consolas, monospace; font-size: 12px; color: #374151; word-break: break-all; }
-  .detail-box { background: #f9fafb; border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; margin-top: 10px;
-                font-size: 13px; }
-  .kv { display: grid; grid-template-columns: 140px 1fr; gap: 4px 12px; font-size: 13px; }
-  .kv b { color: #374151; font-weight: 600; }
+
+  /* ---------------------------------------------------------------- building blocks */
+  h2 { font-size: 15px; margin: 0; font-weight: 650; }
+  h3 { font-size: 13.5px; margin: 20px 0 8px; font-weight: 650; }
+  p { margin: 6px 0; }
+  .muted { color: var(--muted); } .ink2 { color: var(--ink-2); }
+  .small { font-size: 12.5px; }
+  .panel { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--shadow); }
+  .panel-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 14px 18px;
+                border-bottom: 1px solid var(--line-2); }
+  .panel-head .hint { font-size: 12px; color: var(--muted); }
+  .panel-body { padding: 16px 18px; }
+  .stack > * + * { margin-top: 18px; }
+  .row2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; }
+  .kpis { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 14px; }
+  .kpi { padding: 16px; display: flex; gap: 12px; align-items: flex-start; }
+  .kpi .ic { width: 38px; height: 38px; border-radius: 10px; display: grid; place-items: center; background: var(--accent-wash);
+             color: var(--accent); flex: none; }
+  .kpi .n { font-size: 24px; font-weight: 650; line-height: 1.1; }
+  .kpi .l { font-size: 12.5px; color: var(--ink-2); margin-top: 2px; }
+  .kpi .s { font-size: 11.5px; color: var(--muted); margin-top: 4px; }
+  .pill { display: inline-flex; align-items: center; gap: 4px; padding: 2px 9px 2px 7px; border-radius: 999px; font-size: 11.5px;
+          font-weight: 550; white-space: nowrap; background: var(--surface-2); color: var(--ink-2); border: 1px solid var(--line); }
+  .pill.good { background: var(--good-wash); color: var(--good-ink); border-color: transparent; }
+  .pill.warn { background: var(--warn-wash); color: var(--warn-ink); border-color: transparent; }
+  .pill.bad { background: var(--bad-wash); color: var(--bad-ink); border-color: transparent; }
+  .pill .g { font-size: 11px; line-height: 1; }
+  .tag { display: inline-block; padding: 1px 8px; border-radius: 6px; font-size: 11.5px; background: var(--surface-2);
+         color: var(--ink-2); border: 1px solid var(--line); }
+  .btn { font: inherit; font-size: 13px; padding: 7px 14px; border-radius: 8px; border: 1px solid var(--accent);
+         background: var(--accent); color: #fff; cursor: pointer; }
+  .btn:hover { filter: brightness(1.08); }
+  .link { color: var(--accent); cursor: pointer; }
+  .link:hover { text-decoration: underline; }
+  input { font: inherit; padding: 8px 11px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface-2);
+          color: var(--ink); width: 100%; outline: none; }
+  input:focus { border-color: var(--accent); background: var(--surface); }
+  table { width: 100%; border-collapse: collapse; }
+  th, td { text-align: left; padding: 9px 12px; border-bottom: 1px solid var(--line-2); vertical-align: top; font-size: 13px; }
+  th { font-size: 11.5px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .04em;
+       background: var(--surface-2); position: sticky; top: 0; }
+  td.num, th.num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .mono { font-family: ui-monospace, "Cascadia Code", Consolas, monospace; font-size: 12.5px; overflow-wrap: anywhere; }
+  .file { font-family: ui-monospace, "Cascadia Code", Consolas, monospace; font-size: 11.5px; color: var(--ink-2); overflow-wrap: anywhere; }
+  .kv { display: grid; grid-template-columns: 170px minmax(0, 1fr); gap: 8px 16px; font-size: 13px; }
+  .kv > b { color: var(--muted); font-weight: 500; }
   ul.plain { margin: 6px 0; padding-left: 18px; }
-  ul.plain li { margin: 3px 0; }
-  details { border-bottom: 1px solid var(--line); }
-  details > summary { cursor: pointer; padding: 12px 4px; font-weight: 600; list-style: none; }
-  details > summary::-webkit-details-marker { display: none; }
-  details > summary::before { content: "▸ "; color: var(--muted); }
-  details[open] > summary::before { content: "▾ "; }
-  .section-text { white-space: pre-wrap; font-size: 13px; background: #f9fafb; border-radius: 6px; padding: 8px 10px; margin: 2px 0 8px; }
-  @media (max-width: 860px) { .split { grid-template-columns: 1fr; } .list { max-height: 40vh; } }
+  ul.plain li { margin: 5px 0; }
+  .empty { color: var(--muted); padding: 10px 0; }
+
+  /* ---------------------------------------------------------------- charts: one series, one hue, labels on every row */
+  .bars { display: grid; gap: 10px; }
+  .bar-row { display: grid; grid-template-columns: minmax(150px, 34%) minmax(0, 1fr) 92px; gap: 12px; align-items: center;
+             padding: 2px 0; border-radius: 6px; }
+  .bar-row:hover .track { box-shadow: 0 0 0 2px var(--accent-wash); }
+  .bar-row .lab { font-size: 13px; color: var(--ink-2); }
+  .track { height: 10px; background: var(--track); border-radius: 4px; overflow: hidden; }
+  .track > span { display: block; height: 100%; background: var(--accent); border-radius: 0 4px 4px 0; min-width: 2px; }
+  .bar-row .val { font-size: 12.5px; text-align: right; font-variant-numeric: tabular-nums; color: var(--ink); }
+  .bar-row .val small { color: var(--muted); }
+  .tip { position: fixed; z-index: 50; pointer-events: none; background: var(--ink); color: var(--surface); font-size: 12px;
+         padding: 6px 9px; border-radius: 7px; max-width: 280px; display: none; box-shadow: 0 6px 18px rgba(0, 0, 0, .2); }
+
+  /* ---------------------------------------------------------------- business area cards */
+  .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 14px; }
+  .area { padding: 14px 16px; cursor: pointer; display: flex; flex-direction: column; gap: 8px; transition: border-color .15s; }
+  .area:hover { border-color: var(--accent); }
+  .area .t { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+  .area .t b { font-size: 14px; }
+  .area .p { font-size: 12.5px; color: var(--ink-2); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+             overflow: hidden; min-height: 37px; }
+  .area .f { display: flex; gap: 14px; font-size: 12px; color: var(--muted); border-top: 1px solid var(--line-2); padding-top: 8px; }
+  .area .f b { color: var(--ink); font-weight: 600; font-variant-numeric: tabular-nums; }
+  .layers { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 8px; }
+  .layer-card { border-radius: 9px; padding: 10px 11px; font-size: 12.5px; background: var(--surface-2); border-top: 3px solid; }
+  .layer-card b { display: block; font-size: 11px; text-transform: uppercase; letter-spacing: .05em; margin-bottom: 3px; }
+
+  /* ---------------------------------------------------------------- request paths in columns */
+  .k-Page { background: var(--c-Page); } .k-Endpoint { background: var(--c-Endpoint); }
+  .k-Controller { background: var(--c-Controller); } .k-Service { background: var(--c-Service); }
+  .k-Repository { background: var(--c-Repository); } .k-Table { background: var(--c-Table); }
+  .k-External { background: var(--c-External); }
+  .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; vertical-align: 1px; }
+  .d-Page { background: var(--d-Page); } .d-Endpoint { background: var(--d-Endpoint); }
+  .d-Controller { background: var(--d-Controller); } .d-Service { background: var(--d-Service); }
+  .d-Repository { background: var(--d-Repository); } .d-Table { background: var(--d-Table); }
+  .d-External { background: var(--d-External); }
+  .bc-Page { border-color: var(--d-Page); } .bc-Endpoint { border-color: var(--d-Endpoint); }
+  .bc-Controller { border-color: var(--d-Controller); } .bc-Service { border-color: var(--d-Service); }
+  .bc-Repository { border-color: var(--d-Repository); } .bc-Table { border-color: var(--d-Table); }
+  .paths-wrap { overflow-x: auto; }
+  .paths { display: grid; grid-template-columns: repeat(6, minmax(120px, 1fr)); min-width: 820px; column-gap: 8px; }
+  .paths .head { font-size: 11px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); padding: 4px 0 8px;
+                 border-bottom: 1px solid var(--line); }
+  .paths .title { grid-column: 1 / -1; padding: 14px 0 7px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .paths .title b { font-family: ui-monospace, "Cascadia Code", Consolas, monospace; font-size: 13px; }
+  .paths .cell { padding-bottom: 12px; display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+  .paths .cell .none { color: var(--line); font-size: 12px; padding: 6px 0; }
+  .chip { border-radius: 7px; padding: 5px 8px; font-size: 12px; cursor: pointer; overflow-wrap: break-word; line-height: 1.35;
+          border: 1px solid transparent; color: var(--ink); }
+  .chip:hover { border-color: var(--accent); }
+  .chip.sel { outline: 2px solid var(--accent); }
+  .paths .note { grid-column: 1 / -1; font-size: 12px; color: var(--muted); padding-bottom: 10px; border-bottom: 1px solid var(--line-2); }
+
+  /* ---------------------------------------------------------------- list + detail */
+  .split { display: grid; grid-template-columns: 300px minmax(0, 1fr); gap: 18px; align-items: start; }
+  .split > .panel:first-child { position: sticky; top: 80px; }
+  .list { max-height: calc(100vh - 190px); overflow: auto; padding: 4px 8px 10px; }
+  .item { padding: 9px 11px; cursor: pointer; border-radius: 8px; margin: 1px 0; }
+  .item:hover { background: var(--surface-2); }
+  .item.sel { background: var(--accent-wash); }
+  .item .sub { font-size: 12px; color: var(--muted); }
+  .group { font-size: 11px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); padding: 14px 11px 4px; }
+  .detail-box { background: var(--surface-2); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; margin-top: 16px; }
+  .steps { display: grid; grid-template-columns: 130px minmax(0, 1fr); }
+  .steps > div { padding: 9px 0; border-bottom: 1px solid var(--line-2); }
+  .steps .layer { font-size: 12px; color: var(--ink-2); }
+
+  /* ---------------------------------------------------------------- business area accordion */
+  details.area-d { border-bottom: 1px solid var(--line-2); }
+  details.area-d:last-child { border-bottom: 0; }
+  details.area-d > summary { cursor: pointer; padding: 14px 18px; list-style: none; display: grid;
+                             grid-template-columns: minmax(0, 1fr) auto; gap: 4px 12px; align-items: center; }
+  details.area-d > summary::-webkit-details-marker { display: none; }
+  details.area-d > summary:hover { background: var(--surface-2); }
+  details.area-d > summary .name { font-weight: 650; }
+  details.area-d > summary .name::before { content: "▸"; color: var(--muted); display: inline-block; width: 16px; }
+  details.area-d[open] > summary .name::before { content: "▾"; }
+  details.area-d > summary .purpose { grid-column: 1 / -1; color: var(--ink-2); font-size: 12.5px; padding-left: 16px; }
+  details.area-d .body { padding: 0 18px 18px 34px; }
+  details.sec > summary { cursor: pointer; padding: 6px 2px; font-size: 13px; }
+  .section-text { white-space: pre-wrap; font-size: 12.5px; background: var(--surface-2); border-radius: 8px; padding: 9px 11px; margin: 2px 0 8px; }
+
+  /* system map */
+  .tiers { display: grid; grid-template-columns: 1fr 56px 1fr 56px 1fr; align-items: stretch; }
+  .tier { border: 1px solid var(--line); border-radius: 12px; overflow: hidden; background: var(--surface); }
+  .tier .th { padding: 10px 14px; font-weight: 650; display: flex; align-items: center; gap: 8px; }
+  .tier .tb { padding: 10px 14px 14px; }
+  .tier .tech { font-size: 12px; color: var(--ink-2); min-height: 18px; }
+  .tier .nums { display: flex; gap: 22px; margin-top: 10px; }
+  .tier .nums b { display: block; font-size: 24px; line-height: 1.1; }
+  .tier .nums span { font-size: 12px; color: var(--ink-2); }
+  .link-arrow { display: flex; flex-direction: column; align-items: center; justify-content: center; color: var(--muted);
+                font-size: 11px; text-align: center; gap: 2px; }
+  .link-arrow .ar { font-size: 22px; line-height: 1; }
+  .matrix-wrap { overflow-x: auto; }
+  table.matrix th.rot { height: 110px; white-space: nowrap; vertical-align: bottom; padding: 0 0 6px; background: none;
+                        text-transform: none; letter-spacing: 0; }
+  table.matrix th.rot > div { transform: rotate(-40deg); transform-origin: left bottom; width: 30px; margin-left: 14px;
+                              font-size: 11.5px; color: var(--ink-2); font-weight: 500; }
+  table.matrix td { text-align: center; padding: 5px; }
+  table.matrix td.area { text-align: left; white-space: nowrap; font-weight: 500; }
+  .acc { display: inline-block; min-width: 54px; padding: 3px 6px; border-radius: 7px; font-size: 11.5px; font-weight: 650;
+         border: 1.5px solid; cursor: default; }
+  .acc-R, .acc-Rq { background: #d6e6f9; border-color: #2a78d6; color: #0f3a6b; }
+  .acc-W { background: #fbdccf; border-color: #eb6834; color: #6b2a10; }
+  .acc-RW { background: #cdeee1; border-color: #1baf7a; color: #0b4d35; }
+  .acc-q { background: #ecebe7; border-color: #b8b6ae; color: #3f3e3a; }
+  .acc-none { color: var(--line); }
+  .legend { display: flex; flex-wrap: wrap; gap: 14px; font-size: 12px; color: var(--ink-2); margin-top: 10px; }
+  /* test case browser */
+  .filters { display: grid; grid-template-columns: 2fr repeat(3, 1fr); gap: 10px; }
+  select { font: inherit; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface-2);
+           color: var(--ink); width: 100%; }
+  details.tc { border-bottom: 1px solid var(--line-2); }
+  details.tc > summary { cursor: pointer; padding: 10px 14px; list-style: none; display: grid;
+                         grid-template-columns: 88px minmax(0, 1fr) 120px 80px; gap: 12px; align-items: center; }
+  details.tc > summary::-webkit-details-marker { display: none; }
+  details.tc > summary:hover { background: var(--surface-2); }
+  details.tc .body { padding: 4px 14px 16px 114px; }
+  details.tc pre { white-space: pre-wrap; font-family: inherit; margin: 0; font-size: 13px; }
+  @media (max-width: 1200px) { .kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+  @media (max-width: 900px) {
+    .app { grid-template-columns: minmax(0, 1fr); }
+    .side { position: static; height: auto; flex-direction: row; align-items: center; gap: 8px; padding: 8px 12px; overflow-x: auto; min-width: 0; }
+    .brand { padding: 0 8px 0 0; } .brand div:last-child, .side-foot, .nav .count { display: none; }
+    .nav { flex-direction: row; } .nav button { white-space: nowrap; } .nav button.active { box-shadow: inset 0 -3px 0 var(--accent); }
+    .top { padding: 10px 16px; flex-wrap: wrap; } .search { width: 100%; order: 3; }
+    main { padding: 16px; }
+    .row2, .split { grid-template-columns: 1fr; } .split > .panel:first-child { position: static; }
+    .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); } .layers { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .kv { grid-template-columns: 1fr; } .tiers { grid-template-columns: 1fr; } .link-arrow { padding: 6px 0; }
+    .link-arrow .ar { transform: rotate(90deg); } .filters { grid-template-columns: 1fr; }
+    details.tc > summary { grid-template-columns: 1fr; } details.tc .body { padding-left: 14px; } .bar-row { grid-template-columns: 1fr 84px; } .bar-row .track { grid-column: 1 / -1; grid-row: 2; }
+  }
 </style>
 </head>
 <body>
-<header>
-  <h1 id="title">AutoTest Architect report</h1>
-  <div class="meta" id="meta"></div>
-</header>
-<nav id="tabs">
-  <button data-tab="overview" class="active">Overview</button>
-  <button data-tab="architecture">Architecture</button>
-  <button data-tab="flows">Flows</button>
-  <button data-tab="modules">Modules</button>
-  <button data-tab="tests">Tests and coverage</button>
-  <button data-tab="limits">Limitations</button>
-</nav>
-<main>
-  <section class="tab active" id="tab-overview"></section>
-  <section class="tab" id="tab-architecture"></section>
-  <section class="tab" id="tab-flows"></section>
-  <section class="tab" id="tab-modules"></section>
-  <section class="tab" id="tab-tests"></section>
-  <section class="tab" id="tab-limits"></section>
-</main>
+<div class="app">
+  <aside class="side">
+    <div class="brand"><div class="logo">AT</div><div><b>AutoTest Architect</b><span id="brandProject"></span></div></div>
+    <nav class="nav" id="tabs">
+      <button data-tab="overview" class="active"><svg class="i" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/></svg>Overview</button>
+      <button data-tab="architecture"><svg class="i" viewBox="0 0 24 24"><path d="M12 3 3 8l9 5 9-5-9-5Z"/><path d="m3 13 9 5 9-5"/><path d="m3 18 9 5 9-5" opacity=".5"/></svg>Architecture</button>
+      <button data-tab="flows"><svg class="i" viewBox="0 0 24 24"><circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="18" r="2.5"/><path d="M8.5 6H14a4 4 0 0 1 4 4v5.5"/></svg>Flows<span class="count" id="navFlows"></span></button>
+      <button data-tab="modules"><svg class="i" viewBox="0 0 24 24"><rect x="3" y="3" width="8" height="8" rx="1.5"/><rect x="13" y="3" width="8" height="8" rx="1.5"/><rect x="3" y="13" width="8" height="8" rx="1.5"/><rect x="13" y="13" width="8" height="8" rx="1.5"/></svg>Business areas<span class="count" id="navAreas"></span></button>
+      <button data-tab="testcases"><svg class="i" viewBox="0 0 24 24"><path d="M8 6h13M8 12h13M8 18h13"/><path d="m3 6 1 1 2-2M3 12l1 1 2-2M3 18l1 1 2-2"/></svg>Test cases<span class="count" id="navTests"></span></button>
+      <button data-tab="tests"><svg class="i" viewBox="0 0 24 24"><path d="M9 11l2 2 4-4"/><rect x="3" y="3" width="18" height="18" rx="3"/></svg>Coverage</button>
+      <button data-tab="limits"><svg class="i" viewBox="0 0 24 24"><path d="M12 3 2 20h20L12 3Z"/><path d="M12 10v4"/><path d="M12 17h.01"/></svg>Limitations<span class="count" id="navLimits"></span></button>
+    </nav>
+    <div class="side-foot" id="sideFoot"></div>
+  </aside>
+  <div class="main">
+    <header class="top">
+      <div><h1 id="pageTitle">Overview</h1><div class="crumb" id="crumb"></div></div>
+      <div class="grow"></div>
+      <div class="search">
+        <svg class="i" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+        <input id="globalSearch" placeholder="Search areas and endpoints" autocomplete="off">
+        <div class="results" id="searchResults"></div>
+      </div>
+      <button class="icon-btn" id="themeBtn" title="Switch light or dark"><svg class="i" viewBox="0 0 24 24"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z"/></svg></button>
+    </header>
+    <main>
+      <section class="tab active" id="tab-overview"></section>
+      <section class="tab" id="tab-architecture"></section>
+      <section class="tab" id="tab-flows"></section>
+      <section class="tab" id="tab-modules"></section>
+      <section class="tab" id="tab-testcases"></section>
+      <section class="tab" id="tab-tests"></section>
+      <section class="tab" id="tab-limits"></section>
+    </main>
+  </div>
+</div>
+<div class="tip" id="tip"></div>
 
 <script id="report-data" type="application/json">__REPORT_DATA__</script>
 <script>
 (function () {
   "use strict";
   const DATA = JSON.parse(document.getElementById("report-data").textContent);
+  const LAYERS = ["Page", "Endpoint", "Controller", "Service", "Repository", "Table"];
+  const TAB_TITLES = { overview: "Overview", architecture: "Architecture", flows: "Flows", modules: "Business areas",
+    testcases: "Test cases", tests: "Coverage", limits: "Limitations" };
   const LAYER_HELP = {
     Page: "A screen the user sees. It calls the server when the user acts.",
-    Endpoint: "An address the screen calls on the server, for example POST /api/orders.",
+    Endpoint: "An address the screen calls on the server, for example POST /orders.",
     Controller: "Receives the request, checks it and passes it to a service.",
     Service: "Holds the business logic: the rules that decide what happens.",
     Repository: "Reads and writes the database for a service.",
@@ -116,89 +335,278 @@
     "Backend controllers and services", "Related APIs", "Database entities and relationships", "Business rules",
     "Dependencies on other modules", "Operational workflows", "Permissions and access control", "Error handling",
     "Important testing considerations", "Source references"];
+  const ICONS = {  // fixed markup written by this page, never data
+    areas: '<svg class="i" viewBox="0 0 24 24"><rect x="3" y="3" width="8" height="8" rx="1.5"/><rect x="13" y="3" width="8" height="8" rx="1.5"/><rect x="3" y="13" width="8" height="8" rx="1.5"/><rect x="13" y="13" width="8" height="8" rx="1.5"/></svg>',
+    screens: '<svg class="i" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8M12 17v4"/></svg>',
+    endpoints: '<svg class="i" viewBox="0 0 24 24"><path d="m8 7-5 5 5 5M16 7l5 5-5 5"/></svg>',
+    tables: '<svg class="i" viewBox="0 0 24 24"><ellipse cx="12" cy="5.5" rx="8" ry="2.5"/><path d="M4 5.5v13c0 1.4 3.6 2.5 8 2.5s8-1.1 8-2.5v-13M4 12c0 1.4 3.6 2.5 8 2.5s8-1.1 8-2.5"/></svg>',
+    tests: '<svg class="i" viewBox="0 0 24 24"><path d="M9 11l2 2 4-4"/><rect x="3" y="3" width="18" height="18" rx="3"/></svg>',
+    gaps: '<svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 8v4M12 16h.01"/></svg>',
+  };
 
   // ------------------------------------------------------------------ helpers (text only, never HTML from data)
   function el(tag, attrs, children) {
     const node = document.createElement(tag);
     Object.entries(attrs || {}).forEach(([k, v]) => {
+      if (v === undefined || v === null) return;
       if (k === "class") node.className = v;
       else if (k === "text") node.textContent = v;
       else if (k.startsWith("on")) node.addEventListener(k.slice(2), v);
       else node.setAttribute(k, v);
     });
-    (children || []).forEach(c => { if (c !== null && c !== undefined) node.append(c instanceof Node ? c : document.createTextNode(String(c))); });
+    (children || []).forEach(c => { if (c !== null && c !== undefined && c !== false) node.append(c instanceof Node ? c : document.createTextNode(String(c))); });
     return node;
   }
+  function icon(name) { const s = document.createElement("span"); s.innerHTML = ICONS[name]; return s.firstChild; }
   function clear(node) { while (node.firstChild) node.removeChild(node.firstChild); return node; }
-  function badge(text, kind) { return el("span", { class: "badge " + (kind || ""), text: text }); }
+  function plural(n, word, many) { return n + " " + (n === 1 ? word : (many || word + "s")); }
   function statusKind(s) { return s === "Completed" ? "good" : (s === "Blocked" ? "bad" : "warn"); }
+  function statusPill(s) {
+    const kind = statusKind(s);
+    return el("span", { class: "pill " + kind }, [el("span", { class: "g", text: kind === "good" ? "✓" : (kind === "bad" ? "✕" : "!") }), s]);
+  }
+  function pill(text, kind) {
+    return el("span", { class: "pill " + (kind || "") }, [kind ? el("span", { class: "g", text: kind === "good" ? "✓" : (kind === "bad" ? "✕" : "!") }) : null, text]);
+  }
   function completenessKind(s) { return s.startsWith("Complete") ? "good" : (s.startsWith("Endpoint only") ? "bad" : "warn"); }
+  function shortCompleteness(s) {
+    if (s.startsWith("Complete: page")) return "Page to table";
+    if (s.startsWith("Complete from controller")) return "No calling page found";
+    return s.split(":")[0];
+  }
   function fileRef(file, line) { return file ? file + (line ? ":" + line : "") : ""; }
-  function kv(pairs) {
+  function breakable(text) { return String(text).replace(/([./_-])/g, "$1​"); }
+  function kv(pairs, width) {
     const box = el("div", { class: "kv" });
+    if (width) box.style.gridTemplateColumns = width + "px minmax(0, 1fr)";
     pairs.forEach(([k, v]) => {
-      const shown = Array.isArray(v) ? (v.join(", ") || "none") : (v === undefined || v === null || v === "" ? "none" : String(v));
-      box.append(el("b", { text: k }), el("div", { text: shown }));
+      const shown = v instanceof Node ? v : (Array.isArray(v) ? (v.join(", ") || "none") : (v === undefined || v === null || v === "" ? "none" : String(v)));
+      box.append(el("b", { text: k }), shown instanceof Node ? el("div", {}, [shown]) : el("div", { text: shown }));
     });
     return box;
   }
-  function switchTab(name) {
-    document.querySelectorAll("#tabs button").forEach(b => b.classList.toggle("active", b.dataset.tab === name));
-    document.querySelectorAll("section.tab").forEach(s => s.classList.toggle("active", s.id === "tab-" + name));
+  function panel(title, hint, body, extra) {
+    return el("div", { class: "panel" }, [
+      el("div", { class: "panel-head" }, [el("h2", { text: title }), hint ? el("span", { class: "hint", text: hint }) : extra || null]),
+      el("div", { class: "panel-body" }, Array.isArray(body) ? body : [body])]);
   }
-  document.getElementById("tabs").addEventListener("click", e => { if (e.target.dataset.tab) switchTab(e.target.dataset.tab); });
   function moduleByKey(key) { return DATA.modules.find(m => m.key === key) || null; }
   function flowById(id) { return DATA.flows.find(f => f.id === id) || null; }
   function moduleName(key) { const m = moduleByKey(key); return m ? m.name : (key || "unassigned"); }
+  function areaLine(m) {
+    if (m.flows) return plural(m.flows, "request path") + (m.uses.length ? " · uses " + m.uses.length + " more" : "");
+    if (m.uses.length) return "Screen only · uses " + plural(m.uses.length, "request") + " of other areas";
+    if (m.screen_names.length) return "Screen only · no server request found";
+    return "No endpoint or screen found";
+  }
 
-  // ------------------------------------------------------------------ header
-  document.getElementById("title").textContent = "AutoTest Architect report: " + (DATA.project.name || "project");
-  document.getElementById("meta").textContent = "Generated " + DATA.project.generated + " · tool " + DATA.project.tool_version +
-    " · workbook " + DATA.workbook;
+  // ------------------------------------------------------------------ tooltip for chart rows
+  const tip = document.getElementById("tip");
+  function withTip(node, text) {
+    node.addEventListener("mouseenter", () => { tip.textContent = text; tip.style.display = "block"; });
+    node.addEventListener("mousemove", e => {
+      const x = Math.min(e.clientX + 14, window.innerWidth - tip.offsetWidth - 8);
+      tip.style.left = x + "px"; tip.style.top = (e.clientY + 14) + "px";
+    });
+    node.addEventListener("mouseleave", () => { tip.style.display = "none"; });
+    return node;
+  }
+  // a horizontal bar chart: one series, one hue, the value written on every row (so colour never carries meaning alone)
+  function barChart(rows) {
+    if (!rows.length) return el("p", { class: "empty", text: "Nothing to show." });
+    return el("div", { class: "bars" }, rows.map(r => withTip(el("div", { class: "bar-row" }, [
+      el("div", { class: "lab", text: r.label }),
+      el("div", { class: "track" }, [el("span", { style: "width:" + Math.max(0, Math.min(100, r.share)) + "%" })]),
+      el("div", { class: "val" }, [r.value, r.sub ? el("small", { text: " " + r.sub }) : null]),
+    ]), r.tip)));
+  }
+  function coverageRows() {
+    return (DATA.tests.metric_rows || []).map(r => ({
+      label: r.label, share: r.percent === null ? 0 : Number(r.percent),
+      value: r.percent === null ? "n/a" : Math.round(Number(r.percent)) + "%", sub: r.percent === null ? "" : "",
+      tip: r.label + ": " + r.covered + " of " + r.total + (r.percent === null ? " (not applicable)" : " (" + r.percent + "%)"),
+    }));
+  }
+  function categoryRows() {
+    const cats = Object.entries(DATA.tests.by_category).sort((a, b) => b[1] - a[1]);
+    const most = cats.length ? cats[0][1] : 1;
+    const total = cats.reduce((s, c) => s + c[1], 0) || 1;
+    return cats.map(([name, n]) => ({ label: name, share: 100 * n / most, value: String(n),
+      tip: name + ": " + n + " test cases (" + Math.round(100 * n / total) + "% of all)" }));
+  }
+
+  // ------------------------------------------------------------------ shell
+  const projectName = DATA.project.name || "project";
+  document.title = "AutoTest Architect: " + projectName;
+  document.getElementById("brandProject").textContent = projectName;
+  document.getElementById("navFlows").textContent = DATA.flows.length;
+  document.getElementById("navAreas").textContent = DATA.modules.length;
+  document.getElementById("navTests").textContent = (DATA.test_cases || []).length;
+  document.getElementById("navLimits").textContent = DATA.limitations.length + DATA.open_questions.length || "";
+  const foot = document.getElementById("sideFoot");
+  foot.append(el("div", { text: "Generated " + DATA.project.generated }), el("div", { text: "Tool " + DATA.project.tool_version }),
+    el("div", { text: "Workbook " + DATA.workbook }), el("div", { text: "Test design only. Nothing was executed." }));
+  function switchTab(name) {
+    document.querySelectorAll("#tabs button").forEach(b => b.classList.toggle("active", b.dataset.tab === name));
+    document.querySelectorAll("section.tab").forEach(s => s.classList.toggle("active", s.id === "tab-" + name));
+    document.getElementById("pageTitle").textContent = TAB_TITLES[name] || name;
+    document.getElementById("crumb").textContent = projectName;
+    window.scrollTo(0, 0);
+  }
+  document.getElementById("tabs").addEventListener("click", e => {
+    const b = e.target.closest("button"); if (b && b.dataset.tab) switchTab(b.dataset.tab);
+  });
+  document.getElementById("crumb").textContent = projectName;
+
+  // theme: the viewer's choice wins over the system setting, remembered in this browser when storage is allowed
+  const root = document.documentElement;
+  try { const saved = localStorage.getItem("ata-theme"); if (saved) root.dataset.theme = saved; } catch (e) { /* storage blocked */ }
+  document.getElementById("themeBtn").addEventListener("click", () => {
+    const dark = root.dataset.theme ? root.dataset.theme === "dark" : window.matchMedia("(prefers-color-scheme: dark)").matches;
+    root.dataset.theme = dark ? "light" : "dark";
+    try { localStorage.setItem("ata-theme", root.dataset.theme); } catch (e) { /* storage blocked */ }
+  });
+
+  // global search: business areas and endpoints
+  const search = document.getElementById("globalSearch");
+  const results = document.getElementById("searchResults");
+  function runSearch() {
+    const q = search.value.trim().toLowerCase();
+    clear(results);
+    if (!q) { results.classList.remove("open"); return; }
+    const hits = [];
+    DATA.modules.filter(m => m.name.toLowerCase().includes(q)).slice(0, 6).forEach(m =>
+      hits.push(el("div", { class: "r", onclick: () => { switchTab("architecture"); selectModule(m.key); close(); } }, [el("small", { text: "Area" }), m.name])));
+    DATA.flows.filter(f => f.title.toLowerCase().includes(q)).slice(0, 10).forEach(f =>
+      hits.push(el("div", { class: "r", onclick: () => { switchTab("flows"); showFlow(f.id); close(); } }, [el("small", { text: "Endpoint" }),
+        el("span", { class: "mono", text: f.title }), el("span", { class: "muted small", text: moduleName(f.module) })])));
+    if (!hits.length) hits.push(el("div", { class: "r muted", text: "No area or endpoint matches." }));
+    hits.forEach(h => results.append(h));
+    results.classList.add("open");
+  }
+  function close() { results.classList.remove("open"); search.value = ""; }
+  search.addEventListener("input", runSearch);
+  search.addEventListener("keydown", e => { if (e.key === "Escape") close(); if (e.key === "Enter") { const first = results.querySelector(".r"); if (first) first.click(); } });
+  document.addEventListener("click", e => { if (!e.target.closest(".search")) results.classList.remove("open"); });
 
   // ------------------------------------------------------------------ overview
   (function overview() {
     const s = DATA.summary;
-    const stats = [["Business areas", s.modules], ["Screens", s.pages], ["Endpoints", s.endpoints],
-      ["Database tables", s.tables], ["Test cases", s.tests], ["Gaps to close", s.gaps]];
+    const done = DATA.modules.filter(m => m.status === "Completed").length;
+    const kpis = [
+      ["areas", s.modules, "Business areas", done + " fully analysed"],
+      ["screens", s.pages, "Screens", "distinct routes"],
+      ["endpoints", s.endpoints, "Endpoints", s.complete_flows + " traced screen to table"],
+      ["tables", s.tables, "Database tables", "from entities and SQL"],
+      ["tests", s.tests, "Test cases", "designed, not executed"],
+      ["gaps", s.gaps, "Gaps to close", plural(s.open_questions, "open question")],
+    ];
     const box = clear(document.getElementById("tab-overview"));
-    box.append(el("div", { class: "grid stats" }, stats.map(([label, n]) =>
-      el("div", { class: "card stat" }, [el("div", { class: "n", text: String(n) }), el("div", { class: "l", text: label })]))));
-    const layers = ["Page", "Endpoint", "Controller", "Service", "Repository", "Table"];
-    const chain = el("div", { class: "chain" });
-    layers.forEach((layer, i) => {
-      if (i > 0) chain.append(el("span", { class: "arrow", text: "→" }));
-      chain.append(el("div", { class: "step k-" + layer }, [el("small", { text: layer }), LAYER_HELP[layer]]));
-    });
-    box.append(el("div", { class: "card" }, [
-      el("h2", { text: "The application" }),
+    const stack = el("div", { class: "stack" });
+    stack.append(el("div", { class: "kpis" }, kpis.map(([ic, n, label, sub]) => el("div", { class: "panel kpi" }, [
+      el("div", { class: "ic" }, [icon(ic)]),
+      el("div", {}, [el("div", { class: "n", text: String(n) }), el("div", { class: "l", text: label }), el("div", { class: "s", text: sub })])]))));
+    stack.append(el("div", { class: "row2" }, [
+      panel("Design coverage", "share of items with test cases", barChart(coverageRows())),
+      panel("Test cases by category", plural(s.tests, "test case"), barChart(categoryRows())),
+    ]));
+    const cards = el("div", { class: "cards" }, DATA.modules.map(m => el("div", { class: "panel area",
+      onclick: () => { switchTab("architecture"); selectModule(m.key); } }, [
+      el("div", { class: "t" }, [el("b", { text: m.name }), statusPill(m.status)]),
+      el("div", { class: "p", text: m.purpose }),
+      el("div", { class: "f" }, [[m.endpoints, "endpoint"], [m.screen_names.length, "screen"], [m.tests, "test"]].map(([n, w]) =>
+        el("span", {}, [el("b", { text: String(n) }), " " + (n === 1 ? w : w + "s")]))),
+    ])));
+    stack.append(panel("Business areas", "click an area to see its request paths", cards));
+    stack.append(panel("The application", "", [
       kv([["Languages", DATA.project.languages], ["Frameworks", DATA.project.frameworks], ["Databases", DATA.project.databases]]),
       el("h3", { text: "How a request moves through it" }),
-      chain,
+      el("div", { class: "layers" }, LAYERS.map((layer, i) => el("div", { class: "layer-card bc-" + layer }, [
+        el("b", { text: (i + 1) + ". " + layer }), LAYER_HELP[layer]]))),
     ]));
-    box.append(el("div", { class: "card", style: "margin-top:14px" }, [
-      el("h2", { text: "How to use this report" }),
-      el("ul", { class: "plain" }, [
-        el("li", { text: "Architecture: pick a business area to see its request paths, step by step." }),
-        el("li", { text: "Flows: every endpoint traced from the screen that calls it to the table it writes." }),
-        el("li", { text: "Modules: what each business area does, endpoint by endpoint." }),
-        el("li", { text: "Tests and coverage: how much of the code the test design covers, and what is missing." }),
-        el("li", { text: "Limitations: what the analysis could not see, and the questions for the team." }),
-      ]),
-    ]));
+    box.append(stack);
   })();
 
-  // ------------------------------------------------------------------ architecture
-  let currentModule = null;
+  // ------------------------------------------------------------------ request paths in columns
   let currentStep = null;
+  function pathsGrid(flows, showArea) {
+    const grid = el("div", { class: "paths" });
+    LAYERS.forEach(layer => grid.append(el("div", { class: "head" }, [el("span", { class: "dot d-" + layer }), layer])));
+    flows.forEach(f => {
+      grid.append(el("div", { class: "title" }, [
+        el("b", { text: f.title }),
+        pill(shortCompleteness(f.completeness), completenessKind(f.completeness)),
+        showArea ? el("span", { class: "tag", text: moduleName(f.module) }) : null,
+        el("span", { class: "muted small", text: f.access_rule }),
+      ]));
+      LAYERS.forEach(layer => {
+        const steps = f.steps.filter(s => s.layer === layer || (layer === "Service" && s.layer === "External"));
+        const cell = el("div", { class: "cell" });
+        if (!steps.length) cell.append(el("div", { class: "none", text: "—" }));
+        steps.forEach(s => cell.append(el("div", {
+          class: "chip k-" + s.layer + (currentStep && currentStep.step === s ? " sel" : ""), title: fileRef(s.file, s.line),
+          onclick: () => { currentStep = { flow: f, step: s }; renderModule(); } }, [breakable(s.label)])));
+        grid.append(cell);
+      });
+      grid.append(el("div", { class: "note", text: f.table_use }));
+    });
+    return el("div", { class: "paths-wrap" }, [grid]);
+  }
+
+  // ------------------------------------------------------------------ architecture
+  const MAP = "__map__";
+  let currentModule = null;
+  function accClass(kind) { return "acc acc-" + ({ "R": "R", "W": "W", "R/W": "RW", "R?": "Rq", "?": "q" }[kind] || "q"); }
+  const ACC_TEXT = { "R": "reads", "W": "writes", "R/W": "reads and writes", "R?": "reads (one method unclear)", "?": "method name does not say" };
+  function renderMap(holder) {
+    const sys = DATA.system || {};
+    const body = el("div", { class: "panel-body" });
+    holder.append(el("div", { class: "panel-head" }, [el("h2", { text: "Whole system" }),
+      el("span", { class: "hint", text: "every number is counted from the code" })]), body);
+    const tier = (layer, title, tech, nums) => el("div", { class: "tier" }, [
+      el("div", { class: "th k-" + layer }, [el("span", { class: "dot d-" + layer }), title]),
+      el("div", { class: "tb" }, [el("div", { class: "tech", text: tech || "" }),
+        el("div", { class: "nums" }, nums.map(([n, l]) => el("div", {}, [el("b", { text: String(n) }), el("span", { text: l })])))])]);
+    const arrow = (text) => el("div", { class: "link-arrow" }, [el("span", { class: "ar", text: "→" }), el("span", { text: text })]);
+    body.append(el("div", { class: "tiers" }, [
+      tier("Page", "Frontend", (sys.frontend || []).join(", "), [[sys.screens, "screens"], [sys.fields, "form fields"]]),
+      arrow(plural(sys.calls || 0, "call")),
+      tier("Controller", "Backend", (sys.backend || []).join(", "), [[sys.endpoints, "endpoints"], [DATA.modules.length, "areas"]]),
+      arrow("reads and writes"),
+      tier("Table", "Database", (DATA.project.databases || []).join(", "), [[DATA.summary.tables, "tables"]]),
+    ]));
+    const notes = [];
+    if ((sys.auth_mechanisms || []).length) notes.push("Sign-in: " + sys.auth_mechanisms.join(", ") + ".");
+    if ((sys.outside || []).length) notes.push("Outside services called (only the request is tested): " + sys.outside.join(", ") + ".");
+    notes.forEach(n => body.append(el("p", { class: "muted small", text: n })));
+    const mx = DATA.access_matrix || { tables: [], rows: [] };
+    body.append(el("h3", { text: "Which business area reads or writes which table" }));
+    if (!mx.rows.length) { body.append(el("p", { class: "empty", text: "No request path reaches a table in the code." })); return; }
+    const head = el("tr", {}, [el("th", { text: "Area" })].concat(mx.tables.map(t => el("th", { class: "rot" }, [el("div", { text: t })]))));
+    const rows = mx.rows.map(r => el("tr", {}, [el("td", { class: "area" }, [el("span", { class: "link", text: r.name,
+        onclick: () => selectModule(r.key) })])].concat(mx.tables.map(t => {
+      const c = r.cells[t];
+      return el("td", {}, [c ? withTip(el("span", { class: accClass(c.kind), text: c.kind + " ·" + c.paths }),
+        r.name + " " + ACC_TEXT[c.kind] + " " + t + " in " + plural(c.paths, "request path")) : el("span", { class: "acc-none", text: "·" })]);
+    }))));
+    body.append(el("div", { class: "matrix-wrap" }, [el("table", { class: "matrix" }, [el("thead", {}, [head]), el("tbody", {}, rows)])]));
+    body.append(el("div", { class: "legend" }, ["R", "W", "R/W", "?"].map(k =>
+      el("span", {}, [el("span", { class: accClass(k), text: k }), " " + ACC_TEXT[k]]))));
+    body.append(el("p", { class: "muted small", text: "The number after the dot is how many request paths touch the table. Click an area to see its paths." }));
+  }
   function renderModuleList() {
     const query = document.getElementById("archSearch").value.trim().toLowerCase();
     const list = clear(document.getElementById("archList"));
-    DATA.modules.filter(m => !query || m.name.toLowerCase().includes(query)).forEach(m => {
-      list.append(el("div", { class: "item" + (m.key === currentModule ? " sel" : ""), onclick: () => selectModule(m.key) }, [
-        el("div", { text: m.name }),
-        el("div", { class: "muted", style: "font-size:12px", text: m.flows + " request path(s) · " + m.endpoints + " endpoint(s)" }),
-      ]));
+    const shown = DATA.modules.filter(m => !query || m.name.toLowerCase().includes(query));
+    if (!query || "whole system map".includes(query)) {
+      list.append(el("div", { class: "item" + (currentModule === MAP ? " sel" : ""), onclick: () => selectModule(MAP) }, [
+        el("div", { text: "Whole system" }), el("div", { class: "sub", text: "Screens, server, database and who uses which table" })]));
+    }
+    [["With server code", shown.filter(m => m.flows)], ["Screens only", shown.filter(m => !m.flows)]].forEach(([title, items]) => {
+      if (!items.length) return;
+      list.append(el("div", { class: "group", text: title }));
+      items.forEach(m => list.append(el("div", { class: "item" + (m.key === currentModule ? " sel" : ""), onclick: () => selectModule(m.key) }, [
+        el("div", { text: m.name }), el("div", { class: "sub", text: areaLine(m) })])));
     });
   }
   function selectModule(key) {
@@ -208,186 +616,230 @@
     renderModule();
   }
   function renderModule() {
-    const panel = clear(document.getElementById("archPanel"));
+    const holder = clear(document.getElementById("archPanel"));
+    if (currentModule === MAP) { renderMap(holder); return; }
     const m = moduleByKey(currentModule);
-    if (!m) {
-      panel.append(el("p", { class: "muted", text: "Choose a business area on the left to see how its requests reach the database." }));
-      return;
+    if (!m) { holder.append(el("p", { class: "empty", text: "Choose a business area on the left." })); return; }
+    const body = el("div", { class: "panel-body" });
+    holder.append(el("div", { class: "panel-head" }, [el("h2", { text: m.name }), statusPill(m.status)]), body);
+    body.append(el("p", { text: m.purpose }));
+    body.append(el("p", { class: "muted small", text: "Screens: " + (m.screen_names.join(", ") || "none") +
+      "   ·   Tables: " + (m.table_names.join(", ") || "none") }));
+    const own = DATA.flows.filter(f => f.module === m.key);
+    const used = m.uses.map(flowById).filter(Boolean);
+    if (own.length) { body.append(el("h3", { text: "Its request paths" })); body.append(pathsGrid(own, false)); }
+    if (used.length) {
+      body.append(el("h3", { text: own.length ? "Requests its screens send to other areas" : "Requests its screens send" }));
+      body.append(pathsGrid(used, true));
     }
-    panel.append(el("div", { style: "display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px" }, [
-      el("h2", { text: m.name }), badge(m.status, statusKind(m.status))]));
-    panel.append(el("p", { class: "muted", text: m.purpose }));
-    const flows = DATA.flows.filter(f => f.module === m.key);
-    if (!flows.length) {
-      panel.append(el("p", { class: "muted", text: "This area has no request path in the code. See its screens and rules in the Modules tab." }));
-      return;
-    }
-    flows.forEach(f => {
-      const chain = el("div", { class: "chain" });
-      f.steps.filter(s => s.layer !== "API call").forEach((s, i) => {
-        if (i > 0) chain.append(el("span", { class: "arrow", text: "→" }));
-        chain.append(el("div", { class: "step k-" + s.layer, title: fileRef(s.file, s.line),
-          onclick: () => { currentStep = { flow: f, step: s }; renderStep(); } }, [el("small", { text: s.layer }), s.label]));
-      });
-      panel.append(el("div", { class: "flow" }, [
-        el("div", {}, [el("b", { text: f.title }), " ", badge(f.completeness.split(":")[0], completenessKind(f.completeness))]),
-        chain,
-        f.tables.length ? el("div", { class: "muted", style: "font-size:12px", text: "Writes to: " + f.tables.join(", ") }) : null,
-      ]));
-    });
-    panel.append(el("div", { id: "stepDetail" }));
-    renderStep();
-  }
-  function renderStep() {
-    const box = document.getElementById("stepDetail");
-    if (!box) return;
-    clear(box);
+    if (!own.length && !used.length) body.append(el("p", { class: "empty", text: "No request path was found for this area. Its screens and rules are in Business areas." }));
     if (!currentStep) {
-      box.append(el("p", { class: "muted", style: "margin-top:14px", text: "Click any box to see where it is in the code." }));
-      return;
+      body.append(el("p", { class: "muted small", style: "margin-top:14px", text: "Click any box to see where it is in the code." }));
+    } else {
+      const { flow, step } = currentStep;
+      body.append(el("div", { class: "detail-box" }, [kv([
+        ["Step", step.layer + ": " + step.label], ["In the code", el("span", { class: "file", text: fileRef(step.file, step.line) })],
+        ["What it is", LAYER_HELP[step.layer] || ""], ["Detail", step.detail || "none"], ["Request", flow.title]])]));
     }
-    const { flow, step } = currentStep;
-    box.append(el("div", { class: "detail-box" }, [
-      el("div", { class: "kv" }, [
-        el("b", { text: "Step" }), el("div", { text: step.layer + ": " + step.label }),
-        el("b", { text: "In the code" }), el("div", { class: "file", text: fileRef(step.file, step.line) }),
-        el("b", { text: "What it is" }), el("div", { text: LAYER_HELP[step.layer] || "" }),
-        el("b", { text: "Detail" }), el("div", { text: step.detail || "none" }),
-        el("b", { text: "Request" }), el("div", { text: flow.title }),
-      ]),
-    ]));
   }
   (function architecture() {
     const box = clear(document.getElementById("tab-architecture"));
     box.append(el("div", { class: "split" }, [
-      el("div", { class: "card", style: "padding:10px" }, [
-        el("input", { id: "archSearch", placeholder: "Find a business area" }),
-        el("div", { id: "archList", class: "list", style: "margin-top:8px" }),
-      ]),
-      el("div", { class: "card", id: "archPanel" }),
+      el("div", { class: "panel" }, [el("div", { class: "panel-head" }, [el("input", { id: "archSearch", placeholder: "Find a business area" })]),
+        el("div", { id: "archList", class: "list" })]),
+      el("div", { class: "panel", id: "archPanel" }),
     ]));
     document.getElementById("archSearch").addEventListener("input", renderModuleList);
-    renderModuleList();
-    const first = DATA.modules.find(m => DATA.flows.some(f => f.module === m.key)) || DATA.modules[0];
-    if (first) selectModule(first.key); else renderModule();
+    selectModule(MAP);
   })();
 
   // ------------------------------------------------------------------ flows
+  let currentFlow = null;
   function renderFlowList() {
     const query = document.getElementById("flowSearch").value.trim().toLowerCase();
     const list = clear(document.getElementById("flowList"));
+    let lastArea = null;
     DATA.flows.filter(f => !query || (f.title + " " + moduleName(f.module)).toLowerCase().includes(query)).forEach(f => {
-      list.append(el("div", { class: "item", onclick: () => showFlow(f.id) }, [
-        el("div", { text: f.title }),
-        el("div", { class: "muted", style: "font-size:12px", text: moduleName(f.module) + " · " + f.completeness.split(":")[0] }),
-      ]));
+      if (f.module !== lastArea) { list.append(el("div", { class: "group", text: moduleName(f.module) })); lastArea = f.module; }
+      list.append(el("div", { class: "item" + (f.id === currentFlow ? " sel" : ""), onclick: () => showFlow(f.id) }, [
+        el("div", { class: "mono", text: f.title }), el("div", { class: "sub", text: shortCompleteness(f.completeness) })]));
     });
   }
   function showFlow(id) {
+    currentFlow = id;
+    renderFlowList();
     const f = flowById(id);
-    const panel = clear(document.getElementById("flowDetail"));
-    if (!f) { panel.append(el("p", { class: "muted", text: "Choose a flow on the left." })); return; }
-    panel.append(el("h2", { text: f.title }));
-    panel.append(kv([["Business area", moduleName(f.module)], ["Access", f.auth + (f.roles.length ? " (role " + f.roles.join(", ") + ")" : "")],
-      ["Status", f.completeness], ["Writes to", f.tables], ["Called from", f.pages], ["Defined in", fileRef(f.file, f.line)]]));
-    panel.append(el("h3", { text: "Steps, in order" }));
+    const holder = clear(document.getElementById("flowDetail"));
+    if (!f) { holder.append(el("div", { class: "panel-body" }, [el("p", { class: "empty", text: "Choose a flow on the left." })])); return; }
+    const body = el("div", { class: "panel-body" });
+    holder.append(el("div", { class: "panel-head" }, [el("h2", { class: "mono", style: "font-size:14px", text: f.title }),
+      pill(shortCompleteness(f.completeness), completenessKind(f.completeness))]), body);
+    body.append(kv([
+      ["Business area", moduleName(f.module)],
+      ["Who may call it", f.access_rule + (f.auth_source ? "  (rule in " + f.auth_source + ")" : "")],
+      ["Tables", f.table_use],
+      ["Called from", f.page_names.length ? f.page_names.join(", ") : "no calling screen found"],
+      ["Traced", f.completeness],
+      ["Defined in", el("span", { class: "file", text: fileRef(f.file, f.line) })],
+    ]));
+    body.append(el("h3", { text: "Steps, in the order the code runs them" }));
+    const steps = el("div", { class: "steps" });
     f.steps.filter(s => s.layer !== "API call").forEach((s, i) => {
-      panel.append(el("div", { style: "display:flex;gap:10px;padding:6px 0;border-bottom:1px solid #f1f1f1" }, [
-        el("span", { class: "badge k-" + s.layer, text: (i + 1) + ". " + s.layer }),
-        el("div", {}, [el("div", { text: s.label }), el("div", { class: "file", text: fileRef(s.file, s.line) })]),
-      ]));
+      steps.append(el("div", { class: "layer" }, [el("span", { class: "dot d-" + s.layer }), (i + 1) + ". " + s.layer]));
+      steps.append(el("div", {}, [el("div", { text: s.label }), el("div", { class: "file", text: fileRef(s.file, s.line) })]));
     });
-    const button = el("button", { class: "btn", style: "margin-top:12px", text: "Show this business area in Architecture",
-      onclick: () => { switchTab("architecture"); selectModule(f.module); } });
-    panel.append(button);
+    body.append(steps);
+    body.append(el("div", { style: "margin-top:16px" }, [el("button", { class: "btn", text: "Show " + moduleName(f.module) + " in Architecture",
+      onclick: () => { switchTab("architecture"); selectModule(f.module); } })]));
   }
   (function flows() {
     const box = clear(document.getElementById("tab-flows"));
     box.append(el("div", { class: "split" }, [
-      el("div", { class: "card", style: "padding:10px" }, [
-        el("input", { id: "flowSearch", placeholder: "Find a flow" }),
-        el("div", { id: "flowList", class: "list", style: "margin-top:8px" }),
-      ]),
-      el("div", { class: "card", id: "flowDetail" }),
+      el("div", { class: "panel" }, [el("div", { class: "panel-head" }, [el("input", { id: "flowSearch", placeholder: "Find a flow, for example /orders" })]),
+        el("div", { id: "flowList", class: "list" })]),
+      el("div", { class: "panel", id: "flowDetail" }),
     ]));
     document.getElementById("flowSearch").addEventListener("input", renderFlowList);
-    renderFlowList();
     showFlow(DATA.flows.length ? DATA.flows[0].id : null);
   })();
 
-  // ------------------------------------------------------------------ modules
+  // ------------------------------------------------------------------ business areas
   (function modules() {
     const box = clear(document.getElementById("tab-modules"));
-    box.append(el("p", { class: "muted", text: "Each business area: what it does, its endpoints in plain language, and its detailed explanation." }));
+    const list = el("div", { class: "panel" });
     DATA.modules.forEach(m => {
-      const body = el("div", { style: "padding:4px 0 12px" });
-      body.append(el("p", { text: m.purpose }));
-      body.append(el("div", { class: "muted", style: "font-size:12.5px", text: "Screens: " + (m.screen_names.join(", ") || "none") +
-        "   ·   Tables: " + (m.table_names.join(", ") || "none") + "   ·   Rules: " + m.rules.length }));
+      const body = el("div", { class: "body" });
+      body.append(el("p", { class: "muted small", text: "Screens: " + (m.screen_names.join(", ") || "none") +
+        "   ·   Tables: " + (m.table_names.join(", ") || "none") + "   ·   " + plural(m.rules.length, "rule") }));
       if (m.endpoints_plain.length) {
         body.append(el("h3", { text: "Endpoints" }));
         body.append(el("table", {}, [el("thead", {}, [el("tr", {}, ["Endpoint", "What it does", "Called from"].map(h => el("th", { text: h })))]),
-          el("tbody", {}, m.endpoints_plain.map(e => el("tr", {}, [el("td", { class: "file", text: e.endpoint }),
-            el("td", { text: e.description }), el("td", { text: e.called_by })])))]));
+          el("tbody", {}, m.endpoints_plain.map(e => el("tr", {}, [el("td", { class: "mono", text: e.endpoint }),
+            el("td", { text: e.description }), el("td", { class: "small", text: e.called_by })])))]));
+      }
+      if (m.uses.length) {
+        body.append(el("h3", { text: "Requests its screens send to other areas" }));
+        body.append(el("ul", { class: "plain" }, m.uses.map(flowById).filter(Boolean).map(f =>
+          el("li", {}, [el("span", { class: "mono", text: f.title }), "  ", el("span", { class: "tag", text: moduleName(f.module) })]))));
       }
       if (m.rules.length) {
         body.append(el("h3", { text: "Rules enforced" }));
         body.append(el("ul", { class: "plain" }, m.rules.map(r => el("li", { text: r }))));
       }
+      if (m.explanations.length) body.append(el("h3", { text: "Detailed explanation" }));
       m.explanations.forEach(rec => {
-        body.append(el("h3", { text: "Detailed explanation: " + rec.name }));
+        const inner = el("div", { style: "padding:4px 0 8px 14px" });
         SECTIONS.forEach(sec => {
-          if (rec[sec]) body.append(el("details", {}, [el("summary", { text: sec }), el("div", { class: "section-text", text: rec[sec] })]));
+          if (rec[sec]) inner.append(el("details", { class: "sec" }, [el("summary", { text: sec }), el("div", { class: "section-text", text: rec[sec] })]));
         });
+        body.append(el("details", { class: "sec" }, [el("summary", {}, [el("b", { text: rec.name }), "  ",
+          el("span", { class: "muted small", text: rec.type + " · " + SECTIONS.filter(s => rec[s]).length + " sections" +
+            ((rec.evidence_gaps || []).length ? " · " + rec.evidence_gaps.length + " not found in the code" : "") })]), inner]));
       });
-      if (m.limitations.length) body.append(el("p", { class: "muted", style: "font-size:12.5px", text: "Not found in the code: " + m.limitations.join(" ") }));
-      box.append(el("details", {}, [el("summary", {}, [m.name + "  ", badge(m.status, statusKind(m.status)), "  ",
-        el("span", { class: "muted", text: m.flows + " flows · " + m.tests + " test cases" })]), body]));
+      if (m.limitations.length) body.append(el("p", { class: "muted small", text: "Not found in the code: " + m.limitations.join(" ") }));
+      list.append(el("details", { class: "area-d" }, [el("summary", {}, [
+        el("span", { class: "name", text: m.name }),
+        el("span", { style: "display:flex;gap:10px;align-items:center" }, [
+          el("span", { class: "muted small", text: plural(m.endpoints, "endpoint") + " · " + plural(m.tests, "test case") }), statusPill(m.status)]),
+        el("span", { class: "purpose", text: m.purpose })]), body]));
     });
+    box.append(list);
+  })();
+
+  // ------------------------------------------------------------------ test cases
+  (function testCases() {
+    const box = clear(document.getElementById("tab-testcases"));
+    const all = DATA.test_cases || [];
+    const options = (values, label) => [el("option", { value: "", text: label })].concat(
+      [...new Set(values)].filter(Boolean).sort().map(v => el("option", { value: v, text: v })));
+    const search = el("input", { placeholder: "Search scenario, endpoint, expected result or ID" });
+    const area = el("select", {}, options(all.map(t => t.module), "All business areas"));
+    const category = el("select", {}, options(all.map(t => t.test_category), "All categories"));
+    const priority = el("select", {}, options(all.map(t => t.priority), "All priorities"));
+    const count = el("span", { class: "hint" });
+    const list = el("div", {});
+    const PRIORITY_KIND = { Critical: "bad", High: "warn", Medium: "", Low: "good" };
+    function render() {
+      const q = search.value.trim().toLowerCase();
+      const shown = all.filter(t => (!area.value || t.module === area.value) && (!category.value || t.test_category === category.value)
+        && (!priority.value || t.priority === priority.value)
+        && (!q || (t.test_case_id + " " + t.test_scenario + " " + t.related_api + " " + t.expected_result).toLowerCase().includes(q)));
+      count.textContent = shown.length + " of " + all.length + " shown";
+      clear(list);
+      if (!shown.length) { list.append(el("p", { class: "empty", style: "padding:14px", text: "No test case matches these filters." })); return; }
+      shown.slice(0, 300).forEach(t => list.append(el("details", { class: "tc" }, [
+        el("summary", {}, [el("span", { class: "mono", text: t.test_case_id }), el("span", { text: t.test_scenario }),
+          el("span", { class: "tag", text: t.test_category }), pill(t.priority, PRIORITY_KIND[t.priority])]),
+        el("div", { class: "body" }, [kv([["Business area", t.module], ["Feature", t.feature_name],
+          ["Preconditions", t.preconditions], ["Test data", t.test_data],
+          ["Steps", el("pre", { text: t.detailed_steps })], ["Expected result", t.expected_result],
+          ["Related API", t.related_api || "none"], ["Business rule", t.business_rule || "none"],
+          ["Severity", t.severity], ["In the code", el("span", { class: "file", text: t.source_reference })]])]),
+      ])));
+      if (shown.length > 300) list.append(el("p", { class: "muted small", style: "padding:10px 14px",
+        text: "Showing the first 300. Narrow the filters, or use the workbook's Test Cases sheet for all of them." }));
+    }
+    [search, area, category, priority].forEach(c => c.addEventListener("input", render));
+    box.append(el("div", { class: "panel" }, [
+      el("div", { class: "panel-head" }, [el("h2", { text: "Test cases" }), count]),
+      el("div", { class: "panel-body" }, [el("div", { class: "filters" }, [search, area, category, priority]),
+        el("p", { class: "muted small", text: "Designs only: nothing has been executed. Click a test case to see its steps and expected result." })]),
+      list]));
+    render();
   })();
 
   // ------------------------------------------------------------------ tests and coverage
   (function tests() {
     const box = clear(document.getElementById("tab-tests"));
     const t = DATA.tests;
-    box.append(el("p", { class: "muted", text: "Test design only. No test has been executed." }));
-    const rows = Object.entries(t.metrics).map(([k, v]) => [k.replace(/_/g, " "), v.covered, v.total, v.percent === null ? "not applicable" : v.percent + "%"]);
-    box.append(el("div", { class: "card", style: "margin-bottom:14px" }, [el("h2", { text: "Coverage" }),
-      el("table", {}, [el("thead", {}, [el("tr", {}, ["Measure", "Covered", "Of", "Share"].map(h => el("th", { text: h })))]),
-        el("tbody", {}, rows.map(r => el("tr", {}, r.map(c => el("td", { text: String(c) })))))])]));
-    box.append(el("div", { class: "card", style: "margin-bottom:14px" }, [el("h2", { text: "Test cases by category" }),
-      el("table", {}, Object.entries(t.by_category).sort((a, b) => b[1] - a[1]).map(([name, n]) =>
-        el("tr", {}, [el("td", { text: name }), el("td", { text: String(n) })])))]));
     const q = t.quality || {};
-    box.append(el("div", { class: "card", style: "margin-bottom:14px" }, [el("h2", { text: "Quality checks" }),
-      kv([["Test cases", q.test_cases], ["Unique IDs", q.unique_ids ? "yes" : "no"],
-        ["Duplicate scenarios left", q.duplicate_scenarios_remaining], ["Generic expected results", (q.generic_expected_results || []).length],
-        ["Mandatory fields missing", (q.missing_mandatory_fields || []).length], ["Broken source references", (q.broken_source_references || []).length]])]));
-    const filter = el("input", { placeholder: "Filter the gaps" });
+    const stack = el("div", { class: "stack" });
+    stack.append(el("div", { class: "row2" }, [
+      panel("Design coverage", "no test has been executed", barChart(coverageRows())),
+      panel("Test cases by category", plural(DATA.summary.tests, "test case"), barChart(categoryRows())),
+    ]));
+    const checks = [["Test cases", q.test_cases, ""], ["IDs are unique", q.unique_ids ? "yes" : "no", q.unique_ids ? "good" : "bad"],
+      ["Duplicate scenarios left", q.duplicate_scenarios_remaining, q.duplicate_scenarios_remaining ? "warn" : "good"],
+      ["Expected results to make more specific", (q.generic_expected_results || []).length, (q.generic_expected_results || []).length ? "warn" : "good"],
+      ["Mandatory fields missing", (q.missing_mandatory_fields || []).length, (q.missing_mandatory_fields || []).length ? "bad" : "good"],
+      ["Broken source references", (q.broken_source_references || []).length, (q.broken_source_references || []).length ? "bad" : "good"]];
+    stack.append(panel("Quality checks on the test design", "", el("div", { class: "kpis" }, checks.map(([label, value, kind]) =>
+      el("div", { class: "panel kpi", style: "box-shadow:none" }, [el("div", {}, [el("div", { class: "n", text: String(value) }),
+        el("div", { class: "l", text: label }), kind ? el("div", { style: "margin-top:6px" }, [pill(kind === "good" ? "OK" : "Review", kind)]) : null])])))));
+    const filter = el("input", { placeholder: "Filter the gaps by name, area or status", style: "max-width:360px" });
     const body = el("tbody", {});
     function renderGaps() {
       const query = filter.value.trim().toLowerCase();
       clear(body);
-      DATA.gaps.filter(g => !query || (g.name + " " + g.module + " " + g.status).toLowerCase().includes(query)).slice(0, 300)
-        .forEach(g => body.append(el("tr", {}, [el("td", { text: g.name }), el("td", { text: g.module }),
-          el("td", {}, [badge(g.status, g.status === "Not Tested" ? "bad" : "warn")]), el("td", { text: g.action || g.reason })])));
+      const shown = DATA.gaps.filter(g => !query || (g.type + " " + g.name + " " + g.module + " " + g.status).toLowerCase().includes(query)).slice(0, 400);
+      if (!shown.length) body.append(el("tr", {}, [el("td", { colspan: "5", class: "muted", text: "No gap matches." })]));
+      shown.forEach(g => body.append(el("tr", {}, [el("td", { class: "small muted", text: g.type }),
+        el("td", { text: g.name + (g.count > 1 ? "  (×" + g.count + ")" : "") }), el("td", { text: g.module }),
+        el("td", {}, [pill(g.status, g.status === "Not Tested" ? "bad" : "warn")]), el("td", { class: "small", text: g.action || g.reason })])));
     }
     filter.addEventListener("input", renderGaps);
-    box.append(el("div", { class: "card" }, [el("h2", { text: "Coverage gaps (" + DATA.gaps.length + ")" }), filter,
-      el("div", { class: "list", style: "margin-top:10px" }, [el("table", {}, [el("thead", {}, [el("tr", {}, ["Item", "Business area", "Status", "What to do"].map(h => el("th", { text: h })))]), body])])]));
+    stack.append(el("div", { class: "panel" }, [
+      el("div", { class: "panel-head" }, [el("h2", { text: "Coverage gaps (" + DATA.summary.gaps + ")" }), filter]),
+      el("div", { style: "max-height:560px;overflow:auto" }, [el("table", {}, [el("thead", {}, [el("tr", {},
+        ["Type", "Item", "Business area", "Status", "What to do"].map(h => el("th", { text: h })))]), body])])]));
+    box.append(stack);
     renderGaps();
   })();
 
   // ------------------------------------------------------------------ limitations
   (function limits() {
     const box = clear(document.getElementById("tab-limits"));
-    const section = (title, items, empty) => el("div", { class: "card", style: "margin-bottom:14px" }, [el("h2", { text: title }),
-      items.length ? el("ul", { class: "plain" }, items.map(x => el("li", { text: String(x) })))
-        : el("p", { class: "muted", text: empty })]);
-    box.append(section("What the analysis could not see", DATA.limitations, "No limitations were recorded."));
-    box.append(section("Questions for the owning team", DATA.open_questions, "No open questions."));
-    const secrets = DATA.secrets.map(s => s.file + (s.line ? ":" + s.line : "") + "  key " + s.key + "  value " + s.value);
-    box.append(section("Secret-like settings (values masked)", secrets, "None found."));
+    const stack = el("div", { class: "stack" });
+    const list = (items, empty) => items.length
+      ? el("ul", { class: "plain" }, items.map(x => x instanceof Node ? el("li", {}, [x]) : el("li", { text: String(x) })))
+      : el("p", { class: "empty", text: empty });
+    stack.append(panel("What the analysis could not see", plural(DATA.limitations.length, "item"), list(DATA.limitations, "No limitations were recorded.")));
+    stack.append(panel("Questions for the owning team", "answer these before the related tests get a definite expected result",
+      list(DATA.open_questions, "No open questions.")));
+    const secrets = DATA.secrets.map(s => el("span", {}, [el("span", { class: "mono", text: s.key + " = " + s.value }), "  ",
+      el("span", { class: "muted small", text: "in " + s.file + (s.line ? ", line " + s.line : "") })]));
+    stack.append(panel("Secret-like settings", "values are masked; move real secrets out of the repository", list(secrets, "None found.")));
+    box.append(stack);
   })();
 })();
 </script>

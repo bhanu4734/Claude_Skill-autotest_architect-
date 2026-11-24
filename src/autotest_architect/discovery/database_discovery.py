@@ -11,7 +11,7 @@ import re
 from pathlib import Path
 
 from autotest_architect.discovery.common import (
-    Evidence, chain_from_file, chain_from_name, line_at, normalize_token, read_text,
+    Evidence, chain_from_file, chain_from_name, line_at, normalize_token, read_text, snake_case, table_key,
 )
 from autotest_architect.discovery.repository_discovery import ProjectInventory
 from autotest_architect.logger import get_logger
@@ -122,11 +122,53 @@ def _parse_sql(rel: str, text: str, out: list[Evidence]) -> None:
                 uniques.append(name)
             columns[name] = column
         _emit_entity(out, rel, line_at(text, match.start()), table, "SQL DDL", list(columns.values()), pks, fks, uniques)
+    _apply_alter_table(text, [e for e in out if e.kind == "entity" and e.file == rel and e.data["technology"] == "SQL DDL"])
+
+
+ALTER_TABLE_RE = re.compile(r"ALTER\s+TABLE\s+(?:ONLY\s+)?(?:IF\s+EXISTS\s+)?[`\"\[]?([\w.]+)[`\"\]]?\s+(.*?);", re.I | re.S)
+
+
+def _apply_alter_table(text: str, entities: list[Evidence]) -> None:
+    """Constraints added after the table was created: ALTER TABLE orders ADD CONSTRAINT fk FOREIGN KEY (customer_id)
+    REFERENCES customers(id); ALTER TABLE users ADD UNIQUE (email); ALTER TABLE t ADD PRIMARY KEY (id)."""
+    by_table = {e.data["table"].lower(): e for e in entities}
+    for match in ALTER_TABLE_RE.finditer(text):
+        entity = by_table.get(_strip_identifier(match.group(1).split(".")[-1]).lower())
+        if entity is None:
+            continue
+        body = match.group(2)
+        data = entity.data
+        for fk in re.finditer(r"FOREIGN\s+KEY\s*\(([^)]*)\)\s*REFERENCES\s+[`\"\[]?([\w.]+)[`\"\]]?\s*\(([^)]*)\)", body, re.I):
+            item = {"column": _strip_identifier(fk.group(1)), "ref_table": _strip_identifier(fk.group(2).split(".")[-1]),
+                    "ref_column": _strip_identifier(fk.group(3))}
+            if item not in data["foreign_keys"]:
+                data["foreign_keys"].append(item)
+        for uq in re.finditer(r"\bUNIQUE\s*(?:KEY\s+\w+\s*)?\(([^)]*)\)", body, re.I):
+            data["unique_columns"] = sorted(set(data["unique_columns"]) | {_strip_identifier(c) for c in uq.group(1).split(",")})
+        pk = re.search(r"PRIMARY\s+KEY\s*\(([^)]*)\)", body, re.I)
+        if pk:
+            data["primary_keys"] = sorted(set(data["primary_keys"]) | {_strip_identifier(c) for c in pk.group(1).split(",")})
+        for nn in re.finditer(r"ALTER\s+(?:COLUMN\s+)?[`\"\[]?(\w+)[`\"\]]?\s+SET\s+NOT\s+NULL", body, re.I):
+            data["not_null_columns"] = sorted(set(data["not_null_columns"]) | {nn.group(1)})
+
+
+def _resolve_class_references(evidence: list[Evidence]) -> None:
+    """A JPA relation names a class (@ManyToOne Category category); the foreign key points at that class's table."""
+    table_of = {e.data["name"]: e.data["table"] for e in evidence if e.kind == "entity"}
+    sql_tables = {table_key(e.data["table"]): e.data["table"] for e in evidence
+                  if e.kind == "entity" and e.data.get("technology") == "SQL DDL"}
+    for item in evidence:
+        if item.kind != "entity":
+            continue
+        for fk in item.data.get("foreign_keys", []):
+            if fk.pop("ref_class", False):
+                table = table_of.get(fk["ref_table"], snake_case(fk["ref_table"]))
+                fk["ref_table"] = sql_tables.get(table_key(table), table)  # the name the schema uses, when known
 
 
 def _emit_entity(out: list[Evidence], rel: str, line: int, name: str, technology: str, columns: list[dict],
                  pks: list[str], fks: list[dict], uniques: list[str], confidence: str = "Confirmed",
-                 chain: list[str] | None = None) -> None:
+                 chain: list[str] | None = None, table: str | None = None) -> None:
     pk_set = set(pks) | {c["name"] for c in columns if c.get("primary")}
     for c in columns:
         c["primary"] = c["name"] in pk_set
@@ -136,7 +178,7 @@ def _emit_entity(out: list[Evidence], rel: str, line: int, name: str, technology
     not_null = [c["name"] for c in columns if not c.get("nullable", True)]
     unique_cols = sorted(set(uniques) | {c["name"] for c in columns if c.get("unique")})
     out.append(Evidence("entity", rel, line, chain or chain_from_entity_name(name, rel), {
-        "name": name, "table": name, "technology": technology, "columns": columns,
+        "name": name, "table": table or name, "technology": technology, "columns": columns,
         "primary_keys": sorted(pk_set), "foreign_keys": fk_list, "unique_columns": unique_cols,
         "not_null_columns": not_null,
     }, confidence))
@@ -273,49 +315,97 @@ def _parse_prisma(rel: str, text: str, out: list[Evidence]) -> None:
             _emit_entity(out, rel, line_at(text, match.start()), name, "Prisma", columns, pks, fks, uniques)
 
 
+JPA_CLASS = re.compile(
+    r"(?:@Entity\b[^\n]*\n(?:\s*@[^\n]*\n)*)\s*(?:(?:public|protected|abstract|final|open|data)\s+)*class\s+(\w+)")
+NOT_COLUMNS = ("@Transient", "@OneToMany", "@ManyToMany", "@ElementCollection")
+COLLECTION_TYPE = re.compile(r"^(?:List|Set|Collection|Map|MutableList|MutableSet|Iterable)\b")
+
+
+def _jpa_column(name: str, col_type: str, ann: str, fks: list[dict]) -> dict | None:
+    """One JPA field as a column, or None when the field is not stored in this table (collections, @Transient)."""
+    if any(marker in ann for marker in NOT_COLUMNS) or COLLECTION_TYPE.match(col_type):
+        return None
+    col_name_m = re.search(r"@Column\([^)]*name\s*=\s*\"(\w+)\"", ann)
+    col_name = col_name_m.group(1) if col_name_m else snake_case(name)
+    primary = "@Id" in ann
+    nullable = not re.search(r"nullable\s*=\s*false|@NotNull|@NotBlank|@NonNull|optional\s*=\s*false", ann)
+    col = {"name": col_name, "type": col_type, "nullable": nullable and not primary, "primary": primary,
+           "unique": bool(re.search(r"unique\s*=\s*true", ann))}
+    length_m = re.search(r"length\s*=\s*(\d+)", ann)
+    if length_m:
+        col["max_length"] = int(length_m.group(1))
+    if re.search(r"@(?:ManyToOne|OneToOne)", ann) or "@JoinColumn" in ann:
+        join = re.search(r"@JoinColumn\([^)]*name\s*=\s*\"(\w+)\"", ann)
+        col["name"] = join.group(1) if join else snake_case(name) + "_id"
+        # the referenced class; mapped to its table once every entity of the project is known
+        fks.append({"column": col["name"], "ref_table": col_type.split("<")[-1].strip(">?"), "ref_column": "id",
+                    "ref_class": True})
+    return col
+
+
 def _parse_jvm(rel: str, text: str, out: list[Evidence]) -> None:
     if "@Entity" not in text:
         return
-    for cls in re.finditer(r"(?:@Entity[^\n]*\n(?:\s*@[^\n]*\n)*)\s*(?:public\s+)?(?:abstract\s+)?class\s+(\w+)", text):
+    for cls in JPA_CLASS.finditer(text):
         name = cls.group(1)
         table_m = re.search(r"@Table\(\s*(?:name\s*=\s*)?\"(\w+)\"", text[max(0, cls.start() - 200):cls.end()])
-        table = table_m.group(1) if table_m else name
-        body_start = text.find("{", cls.end())
-        body = text[body_start:_matching_brace(text, body_start)]
+        # Spring Boot's default naming: the class name in snake case (SalesOrderItem -> sales_order_item)
+        table = table_m.group(1) if table_m else snake_case(name)
         columns, pks, fks, uniques = [], [], [], []
-        pending: list[str] = []
-        for line in body.splitlines():
-            stripped = line.strip()
-            if stripped.startswith("@"):
-                pending.append(stripped)
-                continue
-            field = re.match(r"(?:private|protected|public)?\s*(?:final\s+)?([\w<>\[\],.?]+)\s+(\w+)\s*(?:=[^;]*)?;", stripped)
-            if not field or not pending and "@Column" not in " ".join(pending) and "@Id" not in " ".join(pending):
+        after = text[cls.end():]
+        if after.lstrip().startswith("("):  # Kotlin: @Entity data class Product(@Id val id: Long, val name: String)
+            open_pos = cls.end() + after.index("(")
+            params = text[open_pos + 1:_matching_paren(text, open_pos)]
+            for param in re.finditer(r"((?:@\w+(?:\([^)]*\))?\s*)*)(?:val|var)\s+(\w+)\s*:\s*([\w<>?.]+)", params):
+                col = _jpa_column(param.group(2), param.group(3).rstrip("?"), param.group(1), fks)
+                if col:
+                    columns.append(col)
+        body_start = text.find("{", cls.end())
+        if body_start >= 0 and "class " not in text[cls.end():body_start]:
+            body = text[body_start + 1:_matching_brace(text, body_start)]
+            pending: list[str] = []
+            depth = 0
+            for line in body.splitlines():
+                stripped = line.strip()
+                if depth == 0:  # annotations may share the line with their field: @Id var id: Long = 0
+                    lead = re.match(r"((?:@[\w.]+(?:\([^)]*\))?\s*)+)(.*)$", stripped)
+                    if lead:
+                        pending.append(lead.group(1))
+                        stripped = lead.group(2).strip()
+                        if not stripped:
+                            depth += line.count("{") - line.count("}")
+                            continue
+                field = re.match(r"(?:(?:private|protected|public|final|lateinit|open)\s+)*(?:(?:val|var)\s+(\w+)\s*:\s*([\w<>?.,\[\] ]+?)"
+                                 r"|([\w<>\[\],.? ]+?)\s+(\w+))\s*(?:=[^;]*)?;?\s*$", stripped)
+                if depth == 0 and field and not re.match(r"(?:return|throw|import|package)\b", stripped) \
+                        and "(" not in stripped.split("=")[0] and not re.search(r"\bstatic\b", stripped):
+                    field_name = field.group(1) or field.group(4)
+                    field_type = (field.group(2) or field.group(3) or "").strip().rstrip("?")
+                    col = _jpa_column(field_name, field_type, " ".join(pending), fks)
+                    if col:
+                        columns.append(col)
                 pending = []
-                continue
-            ann = " ".join(pending)
-            col_name_m = re.search(r"@Column\([^)]*name\s*=\s*\"(\w+)\"", ann)
-            col_name = col_name_m.group(1) if col_name_m else field.group(2)
-            nullable = not re.search(r"nullable\s*=\s*false", ann)
-            primary = "@Id" in ann
-            unique = bool(re.search(r"unique\s*=\s*true", ann))
-            length_m = re.search(r"length\s*=\s*(\d+)", ann)
-            col = {"name": col_name, "type": field.group(1), "nullable": nullable and not primary,
-                   "primary": primary, "unique": unique}
-            if length_m:
-                col["max_length"] = int(length_m.group(1))
-            join = re.search(r"@JoinColumn\(\s*name\s*=\s*\"(\w+)\"", ann)
-            if join:
-                fks.append({"column": join.group(1), "ref_table": field.group(1).split("<")[-1].strip(">"), "ref_column": "id"})
-                col["name"] = join.group(1)
-            if primary:
+                depth += line.count("{") - line.count("}")
+        for col in columns:
+            if col["primary"]:
                 pks.append(col["name"])
-            if unique:
+            if col["unique"]:
                 uniques.append(col["name"])
-            columns.append(col)
-            pending = []
         if columns:
-            _emit_entity(out, rel, line_at(text, cls.start()), table, "JPA / Hibernate", columns, pks, fks, uniques)
+            _emit_entity(out, rel, line_at(text, cls.start()), name, "JPA / Hibernate", columns, pks, fks, uniques,
+                         table=table)
+
+
+def _matching_paren(text: str, open_pos: int) -> int:
+    depth = 0
+    for index in range(open_pos, len(text)):
+        if text[index] == "(":
+            depth += 1
+        elif text[index] == ")":
+            depth -= 1
+            if depth == 0:
+                return index
+    return len(text)
 
 
 def _matching_brace(text: str, open_pos: int) -> int:
@@ -437,5 +527,6 @@ def scan_database(root: Path, inventory: ProjectInventory, max_bytes: int,
             log.exception("Database analysis failed for %s", source.rel)
             limitations.append(f"Could not analyse {source.rel} ({type(exc).__name__}: {exc}); its entities are missing.")
         inspected.append(source.rel)
+    _resolve_class_references(evidence)
     log.info("Database discovery: %d entities", sum(1 for e in evidence if e.kind == "entity"))
     return evidence, inspected

@@ -56,11 +56,22 @@ def _enum_candidates(rel: str, text: str) -> list[tuple[str, list[str], int]]:
                         members.append(stmt.targets[0].id)
                 found.append((node.name, members, node.lineno))
         return found
-    for match in re.finditer(r"\benum\s+(?:class\s+)?(\w+)\s*(?:\(\s*\w*\s*\))?\s*\{([^}]*)\}", text):
-        body = match.group(2).split(";")[0]
-        members = [m.strip().split("=")[0].strip() for m in body.split(",") if m.strip()]
-        members = [re.sub(r"[^\w]", "", m) for m in members if re.match(r"^\s*\w+", m or "")]
-        found.append((match.group(1), [m for m in members if m], line_at(text, match.start())))
+    # Java: enum Status implements Labeled { PENDING("Pending"), PAID("Paid"); ... }
+    # Kotlin: enum class Status(val label: String) { PENDING("p"), PAID("x") }   TypeScript/C#: enum Status { A = 1 }
+    for match in re.finditer(r"\benum\s+(?:class\s+)?(\w+)\s*(?:\([^)]*\))?\s*(?::[^{]*|implements[^{]*)?\{", text):
+        body_start = match.end()
+        depth, end = 1, body_start
+        while end < len(text) and depth:
+            depth += {"{": 1, "}": -1}.get(text[end], 0)
+            end += 1
+        body = text[body_start:end - 1]
+        body = re.sub(r"\([^()]*\)|\{[^{}]*\}", "", body).split(";")[0]  # drop constructor arguments and bodies
+        members = []
+        for part in body.split(","):
+            head = re.match(r"\s*(?:@\w+\s*)*([A-Za-z_]\w*)", part)
+            if head:
+                members.append(head.group(1))
+        found.append((match.group(1), members, line_at(text, match.start())))
     for match in re.finditer(r"(?:export\s+)?(?:const|let|var)\s+(\w+)\s*=\s*(?:Object\.freeze\()?\{([^}]*)\}", text):
         pairs = re.findall(r"(\w+)\s*:\s*['\"]", match.group(2))
         if len(pairs) >= 2:

@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from collections import Counter, defaultdict
 
-from autotest_architect.discovery.common import Evidence
+from autotest_architect.discovery.common import Evidence, normalize_token, singular, split_words
 from autotest_architect.models.module import Module
 
 ACRONYMS = frozenset({"phc", "hr", "ehr", "api", "ui"})  # keys shown in capitals
@@ -19,7 +19,7 @@ ANCHOR_KINDS = frozenset({"route", "nav", "page", "endpoint", "entity", "service
 # Keys that name the same business area on the frontend and the backend. Only these listed groups merge;
 # any other pair stays separate. The group merges into the key with the most evidence.
 ALIAS_GROUPS = (
-    ("auth", "authentication", "login", "signin"),
+    ("auth", "authentication", "login", "signin", "register", "signup", "logout", "refresh"),
     ("billing", "bill"),
 )
 LAYER_BY_KIND = {
@@ -46,6 +46,28 @@ def display_name(key: str) -> str:
     return " ".join(part.capitalize() for part in key.replace("-", " ").replace("_", " ").split())
 
 
+PATH_KINDS = frozenset({"route", "nav", "endpoint", "api_call"})
+
+
+def _module_name(key: str, items: list[Evidence]) -> str:
+    """The key is the first word of a name, so /low-stock gives the key "low". When every path of the module uses
+    the same longer name (low-stock in its route and its links), that name is shown: "Low stock". Paths that
+    disagree (purchase-orders, purchase-requests) keep the short name, because it is what they share."""
+    phrases = set()
+    for item in items:
+        if item.kind not in PATH_KINDS:
+            continue
+        for segment in str(item.data.get("path", "")).split("/"):
+            if segment and normalize_token(segment) == key:
+                phrases.add(tuple(split_words(segment)))
+                break
+    if len(phrases) == 1:
+        words = list(next(iter(phrases)))
+        if len(words) >= 2:
+            return " ".join(words[:-1] + [singular(words[-1])]).capitalize()
+    return display_name(key)
+
+
 def _code(key: str, taken: set[str]) -> str:
     letters = "".join(ch for ch in key.upper() if ch.isalpha())
     base = (letters[:3] or "MOD").ljust(3, "X")
@@ -61,15 +83,15 @@ def _link_pages_to_endpoints(evidence: list[Evidence]) -> None:
     """A page that calls an endpoint belongs to the endpoint's module. The shared API path is the evidence, so no
     name list is needed for pages such as LoginPage -> /api/auth/login. Only pages whose calls agree on one module move."""
     from collections import Counter
-    from autotest_architect.discovery.module_builder import normalise_path
+    from autotest_architect.discovery.module_builder import endpoint_lookup, route_key
     endpoint_module = {}
     for item in evidence:
         if item.kind == "endpoint" and item.module_key:
-            endpoint_module[(item.data["method"], normalise_path(item.data["path"]))] = item.module_key
+            endpoint_module[(item.data["method"], route_key(item.data["path"]))] = item.module_key
     targets_by_file: dict[str, Counter] = {}
     for item in evidence:
         if item.kind == "api_call":
-            target = endpoint_module.get((item.data["method"], normalise_path(item.data["path"])))
+            target = endpoint_lookup(endpoint_module, item.data["method"], item.data["path"])
             if target:
                 targets_by_file.setdefault(item.file, Counter())[target] += 1
     for item in evidence:
@@ -120,7 +142,7 @@ def build_module_catalog(evidence: list[Evidence]) -> tuple[list[Module], list[E
         subs = sorted({i.submodule_key for i in items if i.submodule_key})
         files = sorted({i.file for i in items})
         modules.append(Module(
-            module_id=f"MOD-{index:03d}", key=key, name=display_name(key), code=_code(key, taken),
+            module_id=f"MOD-{index:03d}", key=key, name=_module_name(key, items), code=_code(key, taken),
             layers=layers, submodules=[display_name(s) for s in subs], source_files=files,
         ))
     return modules, unassigned

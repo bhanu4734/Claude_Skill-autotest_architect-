@@ -33,11 +33,17 @@ ROLE_PATTERNS = [
     re.compile(r"""hasRole\(\s*['"](\w+)['"]"""),
     re.compile(r"""hasAuthority\(\s*['"](\w+)['"]"""),
     re.compile(r"""@RolesAllowed\(\s*"(\w+)\""""),
-    re.compile(r"""Authorize\(\s*Roles\s*=\s*"(\w+)\""""),
     re.compile(r"""require_role\(\s*['"](\w+)['"]"""),
     re.compile(r"""roles_required\(\s*['"](\w+)['"]"""),
     re.compile(r"""@Roles\(\s*['"]?(\w+)"""),
     re.compile(r"""\b(ROLE_[A-Z][A-Z_]{2,})\b"""),
+]
+# lists of roles: hasAnyRole('A','B'), hasAnyAuthority("A", "B"), [Authorize(Roles = "A,B")], @Roles('a', 'b')
+ROLE_LIST_PATTERNS = [
+    re.compile(r"""hasAny(?:Role|Authority)\(\s*([^)]*)\)"""),
+    re.compile(r"""Authorize\(\s*Roles\s*=\s*"([^"]+)\""""),
+    re.compile(r"""@Roles\(\s*([^)]*)\)"""),
+    re.compile(r"""@RolesAllowed\(\s*\{([^}]*)\}"""),
 ]
 RULE_PREFIXES = ("validate", "check", "can_", "ensure", "calculate", "is_", "enforce", "must", "verify")
 ROUTER_VAR = re.compile(r"^(app|router|routes?|server|r|\w*[Rr]outes?|\w*[Rr]outer)$")  # 'api' is a common HTTP client name, not a router
@@ -97,10 +103,14 @@ def _endpoint(out: list[Evidence], rel: str, line: int, method: str, path: str, 
 
 
 def _roles_in(text: str) -> list[str]:
+    """Role names in access rules, without Spring's ROLE_ prefix (hasRole('ADMIN') and ROLE_ADMIN are one role)."""
     found: list[str] = []
     for pattern in ROLE_PATTERNS:
         found.extend(match.group(1) for match in pattern.finditer(text))
-    return sorted(set(found))
+    for pattern in ROLE_LIST_PATTERNS:
+        for match in pattern.finditer(text):  # Role.Admin (an enum member) names the role Admin
+            found.extend(re.findall(r"(?:\w+\.)?([A-Za-z][\w-]*)", match.group(1)))
+    return sorted({re.sub(r"^ROLE_", "", role) for role in found if role not in ("Roles", "value")})
 
 
 # ----------------------------------------------------------------------------- Python (AST)
@@ -185,6 +195,12 @@ def _scan_python(rel: str, text: str, out: list[Evidence], skipped: list[str],
                     methods = ["GET"]
                 auth, roles = _decorator_auth(node.decorator_list + list(node.args.defaults))
                 framework = "Flask" if verb == "route" else "FastAPI"
+                if status_code is None:  # Flask: return body, 201; otherwise both frameworks answer 200
+                    returned = [n.value.elts[1].value for n in ast.walk(node) if isinstance(n, ast.Return)
+                                and isinstance(n.value, ast.Tuple) and len(n.value.elts) >= 2
+                                and isinstance(n.value.elts[1], ast.Constant) and isinstance(n.value.elts[1].value, int)
+                                and 200 <= n.value.elts[1].value < 300]
+                    status_code = returned[0] if returned else 200
                 for method in methods:
                     _endpoint(out, rel, node.lineno, method, full, node.name, framework, auth, roles, status_code)
                     # the owning blueprint lets a url_prefix given at registration time be applied later
@@ -365,17 +381,22 @@ def _scan_js(rel: str, text: str, out: list[Evidence], mount_prefix: str, global
                 previous_end = handler_end
                 method = HTTP_VERBS[method_match.group(1).lower()]
                 guarded = class_auth or bool(NEST_GUARD_RE.search(segment))
-                auth = "Yes" if guarded else "Not evidenced"
-                roles = re.findall(r"@Roles\(\s*['\"]?(\w+)", segment)
+                public = bool(re.search(r"@Public\(\)|@SkipAuth\(\)|@AllowAnonymous\(\)", segment))
+                auth = "No" if public else ("Yes" if guarded else "Not evidenced")
+                roles = _roles_in(segment)
+                # NestJS answers 201 to POST and 200 to the others, unless @HttpCode(...) says otherwise
+                http_code = re.search(r"@HttpCode\(\s*(?:HttpStatus\.(\w+)|(\d{3}))", segment)
+                status = (HTTP_STATUS_CODES.get(http_code.group(1) or "") or int(http_code.group(2) or 0) or None) \
+                    if http_code else (201 if method == "POST" else 200)
                 path = _join(global_prefix, _join(mount_prefix, _join(class_prefix, method_match.group(2) or "")))
-                _endpoint(out, rel, line_at(text, method_match.start()), method, path, handler, framework, auth, roles)
+                _endpoint(out, rel, line_at(text, method_match.start()), method, path, handler, framework, auth, roles,
+                          status_code=status)
         return
 
     file_level_auth = bool(re.search(r"\.use\(\s*(authenticate|verifyToken|authMiddleware|requireAuth|passport\.authenticate|jwt)", text))
-    for match in EXPRESS_ROUTE_RE.finditer(text):
+    routes = [m for m in EXPRESS_ROUTE_RE.finditer(text) if m.group(2) != "all" and ROUTER_VAR.match(m.group(1))]
+    for index, match in enumerate(routes):
         var, verb, path = match.group(1), match.group(2), match.group(3)
-        if verb == "all" or not ROUTER_VAR.match(var):
-            continue  # http.get(...) and similar client calls are not server routes
         line_text = text[text.rfind("\n", 0, match.start()) + 1:text.find("\n", match.end())]
         method = HTTP_VERBS[verb]
         has_auth = bool(AUTH_NAME_RE.search(line_text))
@@ -383,8 +404,12 @@ def _scan_js(rel: str, text: str, out: list[Evidence], mount_prefix: str, global
         roles = re.findall(r"(?:authorize|requireRole|hasRole|checkRole)\(\s*['\"](\w+)", line_text)
         handler_match = re.search(r"(\w+)\s*\)?\s*;?\s*$", line_text)
         handler = handler_match.group(1) if handler_match else ""
+        # an inline handler answers in the code up to the next route: res.status(201).json(...), res.sendStatus(204)
+        body = text[match.end():routes[index + 1].start() if index + 1 < len(routes) else len(text)][:4000]
+        code = re.search(r"res\.(?:status|sendStatus)\(\s*(2\d\d)\s*\)", body)
+        status = int(code.group(1)) if code else (200 if re.search(r"res\.(?:json|send)\(", body) else None)
         _endpoint(out, rel, line_at(text, match.start()), method, _join(mount_prefix, path), handler,
-                  framework, auth, roles)
+                  framework, auth, roles, status)
     _scan_js_common(rel, text, out)
 
 
@@ -520,15 +545,120 @@ def _spring_handler(text: str, pos: int) -> tuple[str, int]:
     return "", pos
 
 
+TYPE_DECL = re.compile(r"^[ \t]*(?:(?:public|protected|private|abstract|final|open|internal|data|sealed)\s+)*"
+                       r"(class|interface|record)\s+(\w+)", re.M)  # at the start of a line: never a word inside a comment
+SECURED_ANNOTATIONS = ("PreAuthorize", "PostAuthorize", "Secured", "RolesAllowed")
+HTTP_STATUS_CODES = {"OK": 200, "CREATED": 201, "ACCEPTED": 202, "NO_CONTENT": 204, "RESET_CONTENT": 205,
+                     "PARTIAL_CONTENT": 206}
+STRING_OR_ARRAY = re.compile(r"\{(?:\"[^\"]*\"|'[^']*'|[^{}\"'])*\}|\"[^\"]*\"")  # {"/{id}", "/a"} or "/{id}"
+
+
+def _balanced_args(text: str, open_pos: int) -> str:
+    """Text between the parenthesis at open_pos and its match, ignoring parentheses inside quoted strings:
+    @PreAuthorize("hasRole('A') and isAuthenticated()") gives the whole quoted expression."""
+    depth, quote = 0, ""
+    for index in range(open_pos, min(len(text), open_pos + 4000)):
+        char = text[index]
+        if quote:
+            if char == quote and text[index - 1] != "\\":
+                quote = ""
+            continue
+        if char in "\"'":
+            quote = char
+        elif char == "(":
+            depth += 1
+        elif char == ")":
+            depth -= 1
+            if depth == 0:
+                return text[open_pos + 1:index]
+    return text[open_pos + 1:open_pos + 4000]
+
+
+def _annotation_arguments(text: str, names: tuple[str, ...]) -> list[str]:
+    found = []
+    for match in re.finditer(r"@(" + "|".join(names) + r")\s*\(", text):
+        found.append(_balanced_args(text, match.end() - 1))
+    return found
+
+
+def _mapping_paths(args: str) -> list[str]:
+    """Paths of a Spring mapping annotation: @GetMapping("/a"), @GetMapping(value = {"/a", "/b/{id}"}),
+    @RequestMapping(path = "/a", produces = "application/json"). A produces/consumes value is never a path."""
+    named = re.search(r"\b(?:value|path)\s*=\s*(" + STRING_OR_ARRAY.pattern + ")", args)
+    if named:
+        return re.findall(r"\"([^\"]*)\"", named.group(1)) or [""]
+    positional = re.match(r"\s*(" + STRING_OR_ARRAY.pattern + ")", args)
+    if positional:
+        return re.findall(r"\"([^\"]*)\"", positional.group(1)) or [""]
+    return [""]
+
+
+def _spring_access(annotations: str) -> tuple[str, list[str]]:
+    """Access declared on a handler or a class: @PreAuthorize("hasAnyRole('A','B')"), @Secured({"ROLE_A"}),
+    @RolesAllowed("A"). permitAll() and isAnonymous() mean no login is needed."""
+    found = _annotation_arguments(annotations, SECURED_ANNOTATIONS)
+    if not found:
+        return "Not evidenced", []
+    body = " ".join(found)
+    if re.search(r"permitAll\(\)|isAnonymous\(\)", body) and not re.search(r"has\w*(?:Role|Authority)|isAuthenticated", body):
+        return "No", []
+    roles = _roles_in(body)
+    if not roles:  # @Secured("ROLE_ADMIN") or @RolesAllowed({"ADMIN", "USER"}): every quoted name is a role
+        roles = sorted({r.replace("ROLE_", "") for r in re.findall(r"[\"']([A-Za-z][\w-]*)[\"']", body)
+                        if not re.search(r"\(", r)})
+    return "Yes", roles
+
+
+def _handler_body(text: str, signature_end: int) -> str:
+    """The method body of the handler whose signature ends on the line before signature_end (brace matched), or ''
+    when it cannot be found. The search starts at the signature line: its '{' may share the line."""
+    line_start = text.rfind("\n", 0, max(0, signature_end - 1)) + 1
+    paren = text.find("(", line_start)
+    if paren < 0:
+        return ""
+    after_params = line_start + len(_balanced_args(text, paren)) + (paren - line_start) + 2
+    open_pos = text.find("{", after_params)
+    if open_pos < 0 or ";" in text[after_params:open_pos] or open_pos - after_params > 400:
+        return ""
+    depth = 0
+    for index in range(open_pos, min(len(text), open_pos + 20000)):
+        depth += {"{": 1, "}": -1}.get(text[index], 0)
+        if depth == 0:
+            return text[open_pos:index + 1]
+    return text[open_pos:open_pos + 20000]
+
+
+def _spring_status(annotations: str, body: str) -> int | None:
+    """The success status a Spring handler declares: @ResponseStatus(HttpStatus.CREATED), ResponseEntity.created(...),
+    ResponseEntity.noContent(), ResponseEntity.status(HttpStatus.X) or ResponseEntity.ok(...)."""
+    declared = re.search(r"@ResponseStatus\s*\(\s*(?:code\s*=\s*|value\s*=\s*)?HttpStatus\.(\w+)", annotations)
+    if declared and declared.group(1) in HTTP_STATUS_CODES:
+        return HTTP_STATUS_CODES[declared.group(1)]
+    if re.search(r"ResponseEntity\s*\.\s*created\s*\(", body):
+        return 201
+    if re.search(r"ResponseEntity\s*\.\s*noContent\s*\(", body):
+        return 204
+    explicit = re.search(r"ResponseEntity\s*\.\s*status\s*\(\s*(?:HttpStatus\.(\w+)|(\d{3}))", body)
+    if explicit:
+        code = HTTP_STATUS_CODES.get(explicit.group(1) or "") or (int(explicit.group(2)) if explicit.group(2) else None)
+        if code and 200 <= code < 300:
+            return code
+    if re.search(r"ResponseEntity\s*\.\s*ok\s*\(|ResponseEntity\s*\.\s*accepted\s*\(|new\s+ResponseEntity<[^>]*>\s*\([^)]*HttpStatus\.OK", body):
+        return 202 if re.search(r"ResponseEntity\s*\.\s*accepted\s*\(", body) else 200
+    return None
+
+
 def _scan_jvm(rel: str, text: str, out: list[Evidence]) -> None:
     class_prefix = ""
-    cls = re.search(r"@RequestMapping\(\s*(?:value\s*=\s*|path\s*=\s*)?\{?\s*\"([^\"]*)\"", text)
-    type_decl = re.search(r"\b(class|interface|record)\s+\w+", text)
+    type_decl = TYPE_DECL.search(text)
+    cls = re.search(r"@RequestMapping\s*\(([^)]*)\)", text)
     if cls and type_decl and cls.start() < type_decl.start() and ("@RestController" in text or "@Controller" in text):
-        class_prefix = cls.group(1)
-    class_name = re.search(r"\b(?:class|interface|record)\s+(\w+?)(?:Controller|Resource|Api)?\b", text)
+        class_prefix = _mapping_paths(cls.group(1))[0]
+    class_name = re.match(r"(\w+?)(?:Controller|Resource|Api)?$", type_decl.group(2)) if type_decl else None
     resource = normalize_token(class_name.group(1)) if class_name else ""
     previous_end = type_decl.end() if type_decl else 0
+    class_annotations = text[:type_decl.start()] if type_decl else ""
+    class_access = _spring_access(class_annotations)
     if "@RestController" in text or "@Controller" in text:
         for match in SPRING_METHOD_RE.finditer(text):
             if type_decl and match.start() < type_decl.start():
@@ -536,8 +666,6 @@ def _scan_jvm(rel: str, text: str, out: list[Evidence]) -> None:
             if match.group(1) == "Request" and "RequestMapping" not in match.group(0):
                 continue
             args = match.group(2) or ""
-            path_m = re.search(r"\"([^\"]*)\"", args)
-            path = path_m.group(1) if path_m else ""
             verb = match.group(1).upper()
             method = HTTP_VERBS.get(verb.lower(), "ANY")
             if method == "ANY":
@@ -548,10 +676,16 @@ def _scan_jvm(rel: str, text: str, out: list[Evidence]) -> None:
             window_end = signature_end or match.end()
             annotation_text = text[max(previous_end, match.start() - 300):window_end]
             previous_end = window_end
-            auth = "Yes" if re.search(r"@PreAuthorize|@Secured|@RolesAllowed", annotation_text) else "Not evidenced"
-            roles = _roles_in(annotation_text)
-            _endpoint(out, rel, line_at(text, match.start()), method, _join(class_prefix, path), handler,
-                      "Spring MVC", auth, roles, chain_hint=resource)
+            auth, roles = _spring_access(annotation_text)
+            if auth == "Not evidenced":  # a class-level @PreAuthorize applies to every handler of the class
+                auth, roles = class_access
+            status = _spring_status(annotation_text, _handler_body(text, signature_end) if signature_end else "")
+            signature = text[text.rfind("\n", 0, max(0, signature_end - 1)) + 1:signature_end] if signature_end else ""
+            if status is None and signature and "ResponseEntity" not in signature and "HttpServletResponse" not in signature:
+                status = 200  # Spring answers 200 for a handler that returns a body (or nothing) without ResponseEntity
+            for path in _mapping_paths(args):
+                _endpoint(out, rel, line_at(text, match.start()), method, _join(class_prefix, path), handler,
+                          "Spring MVC", auth, roles, status_code=status, chain_hint=resource)
     _scan_annotated_classes(rel, text, out, "Java")
     _scan_js_common_jvm(rel, text, out)
 
@@ -597,9 +731,14 @@ def _scan_csharp(rel: str, text: str, out: list[Evidence], dbsets: set[str] | No
                 auth = "Yes"
             else:
                 auth = "Not evidenced"
-            roles = re.findall(r"Roles\s*=\s*\"(\w+)\"", annotations)
+            roles = _roles_in(annotations)
+            body = _handler_body(text, handler_m.end()) if handler_m else ""
+            status = (201 if re.search(r"\bCreated(?:AtAction|AtRoute)?\s*\(", body) else
+                      204 if re.search(r"\bNoContent\s*\(", body) else
+                      202 if re.search(r"\bAccepted(?:AtAction)?\s*\(", body) else
+                      200 if re.search(r"\bOk\s*\(", body) else None)
             _endpoint(out, rel, line_at(text, match.start()), method, _join(prefix, sub), handler,
-                      "ASP.NET Core", auth, roles)
+                      "ASP.NET Core", auth, roles, status_code=status)
     _scan_annotated_classes(rel, text, out, "C#", skip=dbsets)
     for match in re.finditer(r"throw\s+new\s+(\w+Exception)\(\s*\"([^\"]{3,160})\"", text):
         out.append(Evidence("rule", rel, line_at(text, match.start()), chain_from_file(rel), {
@@ -665,6 +804,7 @@ def scan_backend(root: Path, inventory: ProjectInventory, max_bytes: int) -> tup
             limitations.append(f"Could not analyse {rel} ({type(exc).__name__}: {exc}); its evidence is missing.")
     _apply_blueprint_prefixes(evidence, registrations)
     _propagate_view_auth(evidence, auth_map)
+    _apply_spring_security(evidence, texts)
     _add_mount_notes(evidence, mounts)
     log.info("Backend discovery: %d files inspected, %d evidence items", len(inspected), len(evidence))
     return evidence, inspected, limitations
@@ -695,6 +835,96 @@ def _propagate_view_auth(evidence: list[Evidence], auth_map: dict[str, tuple[str
         found = auth_map.get(handler)
         if found and item.data.get("auth") == "Not evidenced":
             item.data["auth"], item.data["roles"] = found[0], sorted(set(item.data.get("roles", []) + found[1]))
+
+
+ARGS = r"((?:[^()]|\((?:[^()]|\([^()]*\))*\))*)"  # call arguments, allowing two levels of nested parentheses
+ACTIONS = r"(permitAll|authenticated|denyAll|fullyAuthenticated|anonymous|rememberMe|hasRole|hasAnyRole|hasAuthority|" \
+          r"hasAnyAuthority|hasIpAddress|access)"
+SPRING_MATCHER_RE = re.compile(r"\.(?:requestMatchers|antMatchers|mvcMatchers|regexMatchers)\(" + ARGS + r"\)\s*\."
+                               + ACTIONS + r"\(" + ARGS + r"\)")
+SPRING_ANY_RE = re.compile(r"\.anyRequest\(\)\s*\." + ACTIONS + r"\(" + ARGS + r"\)")
+# WebSecurityCustomizer: web.ignoring().requestMatchers("/public/**") bypasses security entirely
+SPRING_IGNORING_RE = re.compile(r"\.ignoring\(\)\s*\.(?:requestMatchers|antMatchers|mvcMatchers)\(" + ARGS + r"\)")
+# Kotlin DSL: authorize("/admin/**", hasRole("ADMIN")), authorize(HttpMethod.GET, "/x", permitAll), authorize(anyRequest, authenticated)
+KOTLIN_AUTHORIZE_RE = re.compile(r"\bauthorize\(\s*(?:HttpMethod\.(\w+)\s*,\s*)?(\"[^\"]*\"|anyRequest)\s*,\s*"
+                                 r"(permitAll|authenticated|denyAll|fullyAuthenticated|anonymous|"
+                                 r"hasRole\([^)]*\)|hasAnyRole\([^)]*\)|hasAuthority\([^)]*\)|hasAnyAuthority\([^)]*\))\s*\)")
+
+
+def _ant_regex(pattern: str) -> re.Pattern:
+    """Spring's ant-style path pattern as a regex: /** matches any rest (or nothing), * one segment, {x} one segment."""
+    out, i = "", 0
+    while i < len(pattern):
+        if pattern.startswith("/**", i):
+            out += "(?:/.*)?"; i += 3
+        elif pattern.startswith("**", i):
+            out += ".*"; i += 2
+        elif pattern[i] == "*":
+            out += "[^/]*"; i += 1
+        elif pattern[i] == "{":
+            end = pattern.find("}", i)
+            out += "[^/]+"; i = end + 1 if end > 0 else len(pattern)
+        else:
+            out += re.escape(pattern[i]); i += 1
+    return re.compile(out + "/?$")
+
+
+def _spring_rules(texts: dict[str, str]) -> list[dict]:
+    """The authorizeHttpRequests rules in the order Spring applies them: the first match decides."""
+    rules: list[dict] = []
+    ignored: list[dict] = []
+    for rel, text in texts.items():
+        if "anyRequest" not in text and "Matchers(" not in text and "authorize(" not in text:
+            continue
+        found = [(m.start(), m.group(1), m.group(2), m.group(3)) for m in SPRING_MATCHER_RE.finditer(text)]
+        found += [(m.start(), "", m.group(1), m.group(2)) for m in SPRING_ANY_RE.finditer(text)]
+        for m in KOTLIN_AUTHORIZE_RE.finditer(text):
+            verb, target, action = m.group(1), m.group(2), m.group(3)
+            name, _, rest = action.partition("(")
+            args = ("HttpMethod." + verb + ", " if verb else "") + ("" if target == "anyRequest" else target)
+            found.append((m.start(), args, name, rest))
+        for pos, args, action, action_args in sorted(found):
+            verb = re.search(r"HttpMethod\.(\w+)", args)
+            patterns = re.findall(r"\"([^\"]+)\"", args)
+            roles = re.findall(r"[\"']([\w-]+)[\"']", action_args) if action != "access" else _roles_in(action_args)
+            if action == "access" and re.search(r"permitAll", action_args) and not roles:
+                action = "permitAll"
+            rules.append({"method": verb.group(1).upper() if verb else "", "patterns": [_ant_regex(p) for p in patterns],
+                          "any": not patterns and not verb, "action": action,
+                          "roles": sorted({r.replace("ROLE_", "") for r in roles}),
+                          "source": f"{rel}:{line_at(text, pos)}"})
+        for m in SPRING_IGNORING_RE.finditer(text):
+            patterns = re.findall(r"\"([^\"]+)\"", m.group(1))
+            verb = re.search(r"HttpMethod\.(\w+)", m.group(1))
+            ignored.append({"method": verb.group(1).upper() if verb else "", "patterns": [_ant_regex(p) for p in patterns],
+                            "any": False, "action": "permitAll", "roles": [], "source": f"{rel}:{line_at(text, m.start())}"})
+    return ignored + rules  # an ignored path never reaches the authorization rules
+
+
+def _apply_spring_security(evidence: list[Evidence], texts: dict[str, str]) -> None:
+    """Spring Security's central rules (SecurityFilterChain) decide access for every endpoint they match.
+    An annotation on the handler (@PreAuthorize) is more specific and is kept."""
+    rules = _spring_rules(texts)
+    if not rules:
+        return
+    for item in evidence:
+        if item.kind != "endpoint" or item.data.get("framework") != "Spring MVC":
+            continue
+        path = re.sub(r"\{[^}]+\}", "x", item.data["path"]) or "/"
+        for rule in rules:
+            if rule["method"] and rule["method"] != item.data["method"]:
+                continue
+            # no pattern: anyRequest(), or requestMatchers(HttpMethod.GET) for every path of that method
+            if rule["patterns"] and not any(p.match(path) for p in rule["patterns"]):
+                continue
+            if item.data.get("auth") == "Not evidenced":
+                item.data["auth"] = "No" if rule["action"] in ("permitAll", "anonymous") else "Yes"
+                if rule["action"] == "denyAll":
+                    item.data["denied"] = True  # nobody may call it: the test expects 403 for every user
+                if rule["roles"]:
+                    item.data["roles"] = sorted(set(item.data.get("roles", []) + rule["roles"]))
+                item.data["auth_source"] = rule["source"]
+            break
 
 
 def _add_mount_notes(evidence: list[Evidence], mounts: dict[str, str]) -> None:

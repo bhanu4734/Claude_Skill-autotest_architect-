@@ -28,14 +28,15 @@ step keeps its file and line. A step that cannot be resolved stops the flow ther
 | `table_access.png` | A matrix: which business area reads or writes which table. Each cell gives the number of request paths and R, W, R/W, or ? |
 | `module_dependencies.png` | A matrix: which area uses which. Drawn only when at least one area uses another |
 | `data_flow.png` | A shaded table: screens, endpoints and tables per business area |
-| `modules/<Area>.png` | One picture per area: its request paths in columns from page to table |
+| `modules/<ID>_<Area>.png` | One picture per area: one row per request path, its steps in columns from page to table, and the tables it reads or writes. Pictures from an earlier run are removed first |
 | `*.mmd` | Mermaid sources for system architecture, module dependencies, data flow, API communication, and deployment when present |
 
 Matrices and tables are used where a graph would cross its own lines. Pictures are rendered in Python with matplotlib.
 
 ## Reads and writes
-R and W come from the repository method names in each request path: `save`, `insert`, `update`, `delete` and similar
-are writes; `find`, `get`, `select`, `count` and similar are reads. A method whose name says neither (`process()`) is
+R and W come from the repository method names in each request path, counted per table: a path that reads users and
+writes notifications is R for users and W for notifications. `save`, `insert`, `update`, `delete` and similar are
+writes; `find`, `get`, `select`, `count` and similar are reads. A method whose name says neither (`process()`) is
 not guessed: the cell shows `?`, or `R?` when reads are mixed with an unclear method.
 
 ## Rules

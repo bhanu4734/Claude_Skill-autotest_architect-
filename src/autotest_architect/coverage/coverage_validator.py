@@ -150,8 +150,8 @@ def validate(kb: KnowledgeBase, tests: list[TestCase], project_root: Path, dupli
                "" if linked else "Design an integration test.")
 
     # ---- quality checks -----------------------------------------------------------------------
-    ids = [t.test_case_id for t in tests]
-    duplicate_ids = sorted({i for i in ids if ids.count(i) > 1})
+    id_counts = Counter(t.test_case_id for t in tests)  # one pass; ids.count() in a loop is quadratic
+    duplicate_ids = sorted(i for i, n in id_counts.items() if n > 1)
     signatures = Counter((t.module_id, t.feature_id, t.test_category, t.test_scenario.lower(), t.related_api,
                           t.source_reference) for t in tests)
     duplicate_scenarios = sum(count - 1 for count in signatures.values() if count > 1)

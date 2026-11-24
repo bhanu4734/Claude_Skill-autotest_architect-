@@ -98,4 +98,5 @@ def test_structure_only_jpa_entity_is_a_catalogue_table(tmp_path):
     tables = [c for c in result.kb.catalogue if c["type"] == "Table"]
     assert any(c["name"] == "patients" for c in tables), [c["name"] for c in tables]
     table = next(c for c in tables if c["name"] == "patients")
-    assert any(col["name"] == "fullName" for col in table["details"]["columns"])
+    # Spring Boot stores the field fullName in the column full_name (its default physical naming)
+    assert any(col["name"] == "full_name" for col in table["details"]["columns"])

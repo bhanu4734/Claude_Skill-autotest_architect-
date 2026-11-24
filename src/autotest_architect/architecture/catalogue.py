@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 
-from autotest_architect.discovery.common import Evidence
+from autotest_architect.discovery.common import Evidence, snake_case, table_key
 from autotest_architect.knowledge_base import KnowledgeBase
 
 KIND_LABEL = {
@@ -43,7 +43,7 @@ def build_catalogue(kb: KnowledgeBase) -> list[dict]:
         name = c.data["name"]
         if c.data["kind"] == "entity" and name not in entities_by_name:
             fallback = Evidence("entity", c.file, c.line, c.chain, {
-                "name": name, "table": c.data.get("table") or name.lower(),
+                "name": name, "table": c.data.get("table") or snake_case(name),
                 "technology": "JPA / Hibernate" if c.data["language"] in ("Java", "Kotlin") else c.data["language"],
                 "columns": [{"name": f["name"], "type": f["type"]} for f in c.data["fields"]],
                 "primary_keys": [],
@@ -72,13 +72,15 @@ def build_catalogue(kb: KnowledgeBase) -> list[dict]:
             },
         })
 
+    from autotest_architect.reporting.plain_language import access_rule, table_use
     for flow in kb.flows:
+        pages = len(flow["pages"])
         items.append({
             "type": "Endpoint", "name": flow["title"], "layer": "Endpoint", "module": flow["module"],
             "file": flow["file"], "line": flow["line"],
             "summary": (f"{flow['title']} handled by {flow['handler'] or 'an anonymous handler'}. "
-                        f"Access: {flow['auth']}" + (f" (roles {', '.join(flow['roles'])})" if flow["roles"] else "")
-                        + f". Called from {len(flow['pages'])} page(s). Writes to: {_join(flow['tables'])}. "
+                        f"{access_rule(flow.get('auth', 'Not evidenced'), flow.get('roles'))} "
+                        f"Called from {pages} page{'s' if pages != 1 else ''}. {table_use(flow)} "
                         f"{flow['completeness']}."),
             "details": {"flow": flow["id"], "auth": flow["auth"], "roles": flow["roles"],
                         "pages": flow["pages"], "tables": flow["tables"], "completeness": flow["completeness"]},
@@ -100,23 +102,29 @@ def build_catalogue(kb: KnowledgeBase) -> list[dict]:
                 entry["actions"].append(e.data.get("label", ""))
             elif e.kind == "route":
                 entry["routes"].append(e.data.get("path", ""))
+    page_files = {e.file for e in kb.evidence if e.kind == "page" and not e.data.get("props")}
     for path, info in sorted(frontend_files.items()):
         stem = path.rsplit("/", 1)[-1].rsplit(".", 1)[0]
-        routes = sorted(set(info["routes"])) or sorted(set(routes_by_component.get(stem, [])))
-        if not (info["calls"] or info["fields"] or routes or info["actions"]):
-            continue
-        if not routes and not info["calls"]:
+        own_routes = sorted(set(info["routes"]))
+        rendered_at = sorted(set(routes_by_component.get(stem, [])))
+        calls, fields, actions = sorted(set(info["calls"])), sorted(set(info["fields"])), sorted(set(info["actions"]))
+        if rendered_at or path in page_files or (fields and not own_routes):
+            kind, summary = "Page", (f"Screen at {_join(rendered_at, 3) if rendered_at else 'no route found'}. "
+                                     f"Calls the server: {_join(calls, 6)}. Form fields: {_join(fields, 10)}. "
+                                     f"Actions: {_join(actions, 8)}.")
+        elif own_routes:  # App.jsx, router.js: declares the screens, is not one of them
+            kind, summary = "Router", f"Declares {len(own_routes)} route(s): {_join(own_routes, 12)}."
+        elif calls:  # services/api.js: the client the screens use to call the server
+            kind, summary = "API client", f"Sends {len(calls)} request(s) to the server: {_join(calls, 12)}."
+        else:
             continue  # shared pieces without a route or a server call are described by their parents
         items.append({
-            "type": "Page", "name": stem, "layer": "Page", "module": "", "file": path, "line": 1,
-            "summary": (f"Screen at {_join(routes, 3) if routes else 'no route found'}. Calls the server: "
-                        f"{_join(sorted(set(info['calls'])), 6)}. Form fields: {_join(sorted(set(info['fields'])), 10)}. "
-                        f"Actions: {_join(sorted(set(info['actions'])), 8)}."),
-            "details": {"routes": routes, "api_calls": sorted(set(info["calls"])),
-                        "fields": sorted(set(info["fields"])), "actions": sorted(set(info["actions"]))},
+            "type": kind, "name": stem, "layer": "Page" if kind == "Page" else "Support", "module": "", "file": path,
+            "line": 1, "summary": summary,
+            "details": {"routes": rendered_at or own_routes, "api_calls": calls, "fields": fields, "actions": actions},
         })
 
-    for name, e in sorted(entities_by_name.items()):
+    for name, e in _one_per_table(entities_by_name, repos_by_entity):
         columns = [f"{c['name']} {c.get('type', '')}".strip() for c in e.data.get("columns", [])]
         items.append({
             "type": "Table", "name": e.data.get("table") or name, "layer": "Table", "module": e.module_key,
@@ -126,7 +134,8 @@ def build_catalogue(kb: KnowledgeBase) -> list[dict]:
                         f"Repositories: {_join(sorted(repos_by_entity.get(name, [])))}."),
             "details": {"columns": e.data.get("columns", []), "primary_keys": e.data.get("primary_keys", []),
                         "foreign_keys": e.data.get("foreign_keys", []), "unique": e.data.get("unique_columns", []),
-                        "not_null": e.data.get("not_null_columns", []), "repositories": sorted(repos_by_entity.get(name, []))},
+                        "not_null": e.data.get("not_null_columns", []), "repositories": sorted(repos_by_entity.get(name, [])),
+                        "also_defined_in": e.data.get("also_defined_in", [])},
         })
 
     for e in kb.evidence:
@@ -166,3 +175,33 @@ def _class_summary(d: dict, deps: list[str], used_by: list[str], methods: list[d
     if kind == "context":
         return f"Database context exposing tables: {_join(sorted(d['dbsets']))}."
     return f"Class with {len(methods)} method(s): {_join(names)}. Uses: {_join(deps)}."
+
+
+def _one_per_table(entities_by_name: dict, repos_by_entity: dict) -> list[tuple[str, Evidence]]:
+    """One entry per database table. A table described both by a class (JPA entity Category) and by SQL
+    (CREATE TABLE categories) is one table: the class is kept, the SQL constraints are added to it."""
+    by_table: dict[str, list[tuple[str, Evidence]]] = {}
+    for name, e in sorted(entities_by_name.items()):
+        by_table.setdefault(table_key(e.data.get("table") or name), []).append((name, e))
+    out: list[tuple[str, Evidence]] = []
+    for table, group in sorted(by_table.items()):
+        group.sort(key=lambda pair: (not repos_by_entity.get(pair[0]), not pair[1].file.endswith((".java", ".kt", ".cs", ".py", ".ts"))))
+        name, keep = group[0]
+        if len(group) > 1:
+            data = dict(keep.data)
+            sql = next((e for _, e in group if e.data.get("technology") == "SQL DDL"), None)
+            if sql is not None:  # the name the database uses
+                data["table"] = sql.data.get("table") or data.get("table")
+            for _, other in group[1:]:
+                for key in ("primary_keys", "unique_columns", "not_null_columns"):
+                    data[key] = sorted(set(data.get(key, []) or []) | set(other.data.get(key, []) or []))
+                known = {(fk.get("column"), fk.get("ref_table")) for fk in data.get("foreign_keys", []) or []}
+                data["foreign_keys"] = list(data.get("foreign_keys", []) or []) + [
+                    fk for fk in other.data.get("foreign_keys", []) or [] if (fk.get("column"), fk.get("ref_table")) not in known]
+                if not data.get("columns"):
+                    data["columns"] = other.data.get("columns", [])
+                data["also_defined_in"] = sorted(set(data.get("also_defined_in", [])) | {f"{other.file}:{other.line}"})
+            keep = Evidence(keep.kind, keep.file, keep.line, keep.chain, data)
+            keep.module_key = group[0][1].module_key
+        out.append((name, keep))
+    return out

@@ -160,18 +160,37 @@ def _parse_class(text: str, rel: str, lang: str, match: re.Match) -> dict:
     repo = REPOSITORY_BASE.search(header)
     fields: list[dict] = []
     methods: list[dict] = []
+    if lang == "Kotlin":  # class OrderService(private val repo: OrderRepository) : Base(): the primary constructor
+        lead = re.match(r"\s*(?:(?:@\w+|private|protected|public|internal)\s+)*(?:constructor\s*)?(?=\()", header)
+        if lead:
+            open_pos = lead.end()
+            depth, close = 0, len(header)
+            for index in range(open_pos, len(header)):
+                depth += {"(": 1, ")": -1}.get(header[index], 0)
+                if depth == 0:
+                    close = index
+                    break
+            for param in re.finditer(r"(?:@\w+(?:\([^)]*\))?\s*)*(?:(?:private|protected|public|internal|override)\s+)*"
+                                     r"(?:val|var)?\s*(\w+)\s*:\s*([\w.]+)", header[open_pos + 1:close]):
+                fields.append({"type": param.group(2).split(".")[-1], "name": param.group(1)})
     for member_kind, header_text, block, offset in _members(body):
         absolute_block = open_abs + 1 + offset
         if member_kind == "block":
             clean = _clean_header(header_text)
+            if lang == "Kotlin":  # properties declared before this function share its header (no semicolons)
+                before_fun = clean.rsplit(" fun ", 1)[0] if " fun " in f" {clean}" else ""
+                for prop in re.finditer(r"(?:lateinit\s+)?(?:val|var)\s+(\w+)\s*:\s*([\w.]+)", before_fun):
+                    fields.append({"type": prop.group(2).split(".")[-1], "name": prop.group(1)})
             if "(" in clean:
                 method_name = _method_signature(clean)
                 if method_name:
                     params = _split_params(_params_text(clean, method_name), lang)
-                    if method_name == name:  # constructor: injected dependencies are fields
+                    # constructor: injected dependencies are fields (Java/C# use the class name, TypeScript 'constructor')
+                    is_constructor = method_name == name or (lang == "TypeScript" and method_name == "constructor")
+                    if is_constructor:
                         fields.extend(params)
                     methods.append({"name": method_name, "line": line_at(text, absolute_block - 1),
-                                    "params": params, "constructor": method_name == name,
+                                    "params": params, "constructor": is_constructor,
                                     "calls": _calls_in(block, absolute_block, text)})
                 continue
             if lang == "C#" and re.search(r"\bget\s*[;=]", block):  # property with accessors
@@ -199,6 +218,10 @@ def _parse_class(text: str, rel: str, lang: str, match: re.Match) -> dict:
             field = re.match(r"(?:(?:private|public|protected|readonly)\s+)*(\w+)\??\s*:\s*([\w<>\[\]|. ]+?)\s*(?:=.*)?$", clean)
             if field:
                 fields.append({"type": re.sub(r"<.*", "", field.group(2).split("|")[0].strip()), "name": field.group(1)})
+            continue
+        if lang == "Kotlin":  # Kotlin has no semicolons: one statement may hold several property declarations
+            for prop in re.finditer(r"(?:lateinit\s+)?(?:val|var)\s+(\w+)\s*:\s*([\w.]+)", clean):
+                fields.append({"type": prop.group(2).split(".")[-1], "name": prop.group(1)})
             continue
         field = re.match(ACCESS + r"([\w<>\[\].?]+)\s+(\w+)\s*(?:=.*)?$", clean, re.S)
         if field and field.group(1) not in ("return", "throw", "new", "else"):

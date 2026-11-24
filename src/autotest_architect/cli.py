@@ -29,7 +29,7 @@ def build_parser() -> argparse.ArgumentParser:
                                      description="Analyse an application repository and build a QA test-design workbook.")
     parser.add_argument("--project", default=".", help="Application repository to analyse (default: current directory).")
     parser.add_argument("--output", default=None,
-                        help="Output workspace (default: <project>/autotest_architect_output).")
+                        help="Output folder (default: <project>/AutoTest_Report).")
     parser.add_argument("--diagram", default=None,
                         help="Existing architecture diagram to compare (PNG, JPG, SVG, PDF, or Mermaid source).")
     parser.add_argument("--explanations", type=_yes_no, default=None,
@@ -123,9 +123,20 @@ def main(argv: list[str] | None = None) -> int:
     except PermissionError as exc:  # usually an output file is open in Word or Excel
         print(f"ERROR: could not write {exc.filename}. It is open in another program. Close it and run again.", file=sys.stderr)
         return 1
-    except Exception as exc:  # report the exact failure; the log holds the traceback
-        print(f"ERROR: analysis failed: {exc}. See {config.logs_dir / 'analysis.log'}", file=sys.stderr)
-        raise
+    except KeyboardInterrupt:
+        print("Stopped. Completed modules are kept; run again to resume.", file=sys.stderr)
+        return 130
+    except Exception as exc:  # report the exact failure in one line; the full traceback goes to the log file
+        import traceback
+        log_file = config.logs_dir / "analysis.log"
+        try:
+            log_file.parent.mkdir(parents=True, exist_ok=True)
+            with log_file.open("a", encoding="utf-8") as handle:
+                handle.write("\n" + traceback.format_exc())
+        except OSError:
+            traceback.print_exc()
+        print(f"ERROR: analysis failed ({type(exc).__name__}: {exc}). The details are in {log_file}", file=sys.stderr)
+        return 1
     print(f"Analysis complete: {len(result.kb.modules)} modules "
           f"({len(result.reused_modules)} reused, {len(result.processed_modules)} processed), "
           f"{len(result.kb.test_cases)} test cases designed in {result.duration_s}s.")

@@ -14,8 +14,8 @@ Source: `src/autotest_architect/test_design/`. Test cases are derived from evide
 | Evidence | Tests generated |
 |---|---|
 | Screen | Loads and shows its data (names the data calls, or says only rendering is checked); navigation; actions |
-| Component with props | One test per prop: the value passed in is the value shown |
-| Endpoint | Valid request; invalid payload (mutating); unauthenticated request (or a clarification when auth is not evidenced); role-denied request |
+| Component with props | One test per prop: a value prop is shown, `children` is rendered, an `onX` handler is called once; styling props (style, className) are skipped |
+| Endpoint | Valid request; invalid payload (mutating); unauthenticated request refused (login needed), accepted (public), or a clarification when no rule is found; one role-denied request for a user who has none of the allowed roles |
 | Call to a service outside the repository | One request test: what the app sends. The response is never tested |
 | Field | Valid value; mandatory-blank; partitions; boundaries; injection text. A controller's inputs are "the request it receives", not a form |
 | Form combination | Pairwise rows across the form's fields |
@@ -29,6 +29,9 @@ Derived from the evidence and specific: they name the endpoint, table, column, f
 source does not state the behaviour, the result says so ("Requires clarification: ... is not evidenced in the source")
 and the case is listed in the Coverage Gaps sheet. No expectation is invented. Very short or widely repeated wording
 is reported by the quality check.
+- Sign-in steps follow the endpoint's rule: no sign-in for public endpoints, a user with the allowed role, or any
+  signed-in user. A `denyAll()` endpoint expects 403 for everyone.
+- A screen behind a route guard gets a test that a visitor who is not signed in cannot open it.
 
 ## Synthetic data
 Test data is always synthetic: `qa.user@example.com`, placeholder text, and generated lengths. No real data is used.

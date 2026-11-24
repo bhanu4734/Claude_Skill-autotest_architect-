@@ -74,8 +74,9 @@ DIFFICULT = {
         "endpoints": set(), "auth_yes": set(), "auth_no": set(), "roles": set(),
         "entities": set(), "fields": set(), "frontend_routes": set(), "route_components": set(),
         "forbidden_paths": set(),
-        "secrets": {"api_key"},
+        # YAML secrets are named by their full path, so the team can find them (external -> api_key)
+        "secrets": {"external.api_key"},
         # config.yml's password is ${DB_PASSWORD}; settings.py reads os.environ and os.getenv
-        "forbidden_secrets": {"password", "db_password", "secret_key"},
+        "forbidden_secrets": {"password", "database.password", "db_password", "secret_key"},
     },
 }
