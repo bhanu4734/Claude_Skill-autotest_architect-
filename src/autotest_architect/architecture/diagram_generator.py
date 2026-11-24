@@ -137,7 +137,7 @@ def _box(ax, x: float, y: float, label: str, colour: str, dashed: bool = False, 
     patch = FancyBboxPatch((x - width / 2, y - height / 2), width, height, boxstyle="round,pad=0.05",
                            facecolor=colour, edgecolor="#1F2937", linestyle="--" if dashed else "-", linewidth=1.2)
     ax.add_patch(patch)
-    ax.text(x, y, label, ha="center", va="center", fontsize=8.5, wrap=True)
+    ax.text(x, y, label, ha="center", va="center", fontsize=9.5, wrap=True)
 
 
 def _arrow(ax, p1, p2, label: str, dashed: bool, width: float = 2.3, height: float = 0.7):
@@ -154,97 +154,296 @@ def _arrow(ax, p1, p2, label: str, dashed: bool, width: float = 2.3, height: flo
     ax.annotate("", xy=end, xytext=start, arrowprops=dict(arrowstyle="->", color="#374151",
                                                           linestyle="--" if dashed else "-", lw=1.1))
     mid = ((start[0] + end[0]) / 2, (start[1] + end[1]) / 2)
-    ax.text(mid[0], mid[1] + 0.05, label, fontsize=6.8, ha="center", va="bottom", color="#374151",
+    ax.text(mid[0], mid[1] + 0.05, label, fontsize=8, ha="center", va="bottom", color="#374151",
             bbox=dict(boxstyle="round,pad=0.1", fc="white", ec="none", alpha=0.85))
 
 
-def _finish(fig, ax, path: Path, title: str, x_range, y_range) -> None:
+def _finish(fig, ax, path: Path, title: str, x_range, y_range, footer: str = "") -> None:
     ax.set_xlim(*x_range)
     ax.set_ylim(*y_range)
     ax.axis("off")
-    ax.set_title(title, fontsize=11, loc="left")
+    ax.set_title(title, fontsize=13, loc="left")
+    if footer:
+        ax.text(x_range[0], y_range[0], footer, fontsize=9, color="#374151", ha="left", va="bottom", wrap=True)
     fig.tight_layout()
-    fig.savefig(path, dpi=110)
+    fig.savefig(path, dpi=150, bbox_inches="tight")
     plt.close(fig)
 
 
+def _layers_of_modules(kb: KnowledgeBase, names: list[str], edges: list) -> dict[str, int]:
+    """Left-to-right levels: a module sits one column right of the modules it depends on. Cycles are broken where found."""
+    level = {name: 0 for name in names}
+    incoming = {name: set() for name in names}
+    for rel in edges:
+        if rel.source in incoming and rel.target in incoming and rel.source != rel.target:
+            incoming[rel.target].add(rel.source)
+    for _ in range(len(names)):
+        changed = False
+        for name in names:
+            for source in incoming[name]:
+                if level[source] + 1 > level[name] and level[name] < len(names):
+                    level[name] = level[source] + 1
+                    changed = True
+        if not changed:
+            break
+    return level
+
+
+def _system_counts(kb: KnowledgeBase) -> dict:
+    records = kb.module_records.values()
+    screens = sum(1 for m in records for f in m.get("features", []) if f.get("kind") == "Screen" and f["name"].split(" screen ")[-1].startswith("/"))
+    return {
+        "screens": screens,
+        "fields": sum(len(m.get("fields", [])) for m in records),
+        "endpoints": sum(len(m.get("apis", [])) for m in records),
+        "tables": sum(len(m.get("entities", [])) for m in records),
+        "calls": sum(1 for e in kb.evidence if e.kind == "api_call"),
+        "hosts": sorted({e.data.get("name", "") for e in kb.evidence if e.kind == "external" and e.data.get("unverified")}),
+    }
+
+
 def render_system_png(kb: KnowledgeBase, path: Path) -> bool:
-    comps = system_components(kb)
-    if not comps:
+    """Three tiers, left to right: the screens, the server, the database. Labels sit in the gaps between the boxes."""
+    if not kb.modules:
         return False
-    columns = {"Frontend": 0, "Backend": 1, "Database": 2, "External": 3, "Infrastructure": 3}
-    buckets: dict[int, list] = {}
-    for c in comps:
-        buckets.setdefault(columns[c.layer], []).append(c)
-    column_gap = 5.0
-    positions = {}
-    for col, members in buckets.items():
-        for row, c in enumerate(members):
-            positions[c.name] = (col * column_gap, -row * 1.5)
-    fig, ax = plt.subplots(figsize=(13, max(4, 1.6 * max(len(v) for v in buckets.values()) + 1)))
-    for c in comps:
-        x, y = positions[c.name]
-        _box(ax, x, y, f"{c.name}\n[{c.component_type}]" + ("" if c.confidence == "Confirmed" else "\n(inferred)"),
-             LAYER_COLOURS.get(c.layer, "#FFFFFF"), dashed=c.confidence != "Confirmed")
-    for rel in system_relations(kb):
-        if rel.source in positions and rel.target in positions:
-            _arrow(ax, positions[rel.source], positions[rel.target], rel.label, rel.confidence != "Confirmed")
-    ys = [p[1] for p in positions.values()] or [0]
-    _finish(fig, ax, path, "System architecture (from repository evidence)",
-            (-1.6, 3 * column_gap + 1.6), (min(ys) - 1, max(ys) + 1))
+    c = _system_counts(kb)
+    fig, ax = plt.subplots(figsize=(14, 5.4))
+    width, height, gap = 3.4, 2.6, 2.8
+    tiers = [
+        ("Frontend", "#dbeafe", [f"{c['screens']} screens", f"{c['fields']} form fields"]),
+        ("Backend", "#dcfce7", [f"{c['endpoints']} endpoints", f"{len(kb.modules)} business areas"]),
+        ("Database", "#ffedd5", [f"{c['tables']} tables"]),
+    ]
+    for index, (title, colour, lines) in enumerate(tiers):
+        x = index * (width + gap)
+        ax.add_patch(plt.Rectangle((x, -height / 2), width, height, facecolor=colour, edgecolor="#374151", linewidth=1.2))
+        ax.text(x + width / 2, 0.62, title, ha="center", va="center", fontsize=14, fontweight="bold")
+        for i, line in enumerate(lines):
+            ax.text(x + width / 2, 0.05 - i * 0.55, line, ha="center", va="center", fontsize=11.5)
+    gap_labels = [f"{c['calls']} HTTP calls", "reads and writes"]
+    for index, label in enumerate(gap_labels):
+        x_start = (index + 1) * width + index * gap + 0.15
+        x_end = x_start + gap - 0.3
+        ax.annotate("", xy=(x_end, 0), xytext=(x_start, 0), arrowprops=dict(arrowstyle="-|>", color="#374151", lw=1.6))
+        ax.text((x_start + x_end) / 2, 0.28, label, ha="center", va="bottom", fontsize=10.5, color="#374151")
+    if c["hosts"]:
+        x = width + gap
+        ax.add_patch(plt.Rectangle((x, -3.6), width, 1.1, facecolor="#f3e8ff", edgecolor="#6b7280", linestyle="--"))
+        ax.text(x + width / 2, -3.05, "Outside services (called)", ha="center", va="center", fontsize=10.5)
+        ax.text(x + width / 2, -3.35, ", ".join(c["hosts"])[:44], ha="center", va="center", fontsize=8.5, color="#374151")
+        ax.annotate("", xy=(x + width / 2, -1.35), xytext=(x + width / 2, -3.6),
+                    arrowprops=dict(arrowstyle="-|>", color="#6b7280", lw=1.2, linestyle="--"))
+    ax.set_xlim(-0.5, 3 * width + 2 * gap + 0.5)
+    ax.set_ylim(-4.2, 2.0)
+    ax.axis("off")
+    ax.set_title("System architecture", fontsize=16, loc="left", fontweight="bold")
+    fig.text(0.01, 0.01, "Screens call the server; the server reads and writes the database. Counts come from the code.",
+             fontsize=9.5, color="#6b7280")
+    fig.savefig(path, dpi=150, bbox_inches="tight")
+    plt.close(fig)
     return True
 
 
 def render_module_png(kb: KnowledgeBase, path: Path) -> bool:
-    modules = kb.modules
-    if not modules:
+    """Module dependencies as a matrix: a row uses a column. Each cell is the number of links, so nothing overlaps."""
+    relations = [r for r in module_relations(kb) if r.source != r.target]
+    if not relations:
+        return False  # nothing to draw; the reports say so in words instead
+    fig, ax = plt.subplots(figsize=(9, 7))
+    counts: dict[tuple[str, str], int] = {}
+    for r in relations:
+        counts[(r.source, r.target)] = counts.get((r.source, r.target), 0) + 1
+    names = sorted({s for s, _ in counts} | {t for _, t in counts})
+    index = {n: i for i, n in enumerate(names)}
+    grid = [[0] * len(names) for _ in names]
+    for (s, t), n in counts.items():
+        grid[index[s]][index[t]] = n
+    top = max(max(row) for row in grid) or 1
+    image = ax.imshow(grid, cmap="Blues", vmin=0, vmax=top)
+    for i in range(len(names)):
+        for j in range(len(names)):
+            if grid[i][j]:
+                ax.text(j, i, str(grid[i][j]), ha="center", va="center", fontsize=9,
+                        color="white" if grid[i][j] > top / 2 else "#111827")
+    ax.set_xticks(range(len(names)))
+    ax.set_xticklabels(names, rotation=45, ha="right", fontsize=9)
+    ax.set_yticks(range(len(names)))
+    ax.set_yticklabels(names, fontsize=9)
+    ax.set_xlabel("Uses this module", fontsize=10)
+    ax.set_ylabel("Is used by / depends on", fontsize=10)
+    ax.set_title("Module dependencies: a row depends on a column (number = links in the code)", fontsize=13, loc="left")
+    fig.colorbar(image, ax=ax, fraction=0.04, pad=0.02, label="links")
+    unlinked = [m.name for m in kb.modules if m.name not in names]
+    if unlinked:
+        fig.text(0.01, -0.12, f"Not linked to other modules ({len(unlinked)}): " + ", ".join(unlinked), fontsize=8.5, color="#6b7280")
+    fig.savefig(path, dpi=150, bbox_inches="tight")
+    plt.close(fig)
+    return True
+
+
+READ_WORDS = ("find", "get", "select", "list", "count", "exists", "read", "search", "fetch")
+WRITE_WORDS = ("save", "insert", "update", "delete", "remove", "persist", "create", "set", "merge", "add", "put")
+
+
+def _access_kind(flow: dict) -> str:
+    """R, W or R/W for the tables of one request path, from its repository methods (save/delete = write).
+    A method whose name says neither (process(), handle()) is not guessed: the path is marked '?'."""
+    names = [s["label"].split(".")[-1].lower() for s in flow["steps"] if s["layer"] == "Repository"]
+    if not names:
+        return "?"
+    writes = any(n.startswith(WRITE_WORDS) for n in names)
+    reads = any(n.startswith(READ_WORDS) for n in names)
+    unknown = any(not n.startswith(READ_WORDS + WRITE_WORDS) for n in names)
+    if writes and reads:
+        return "R/W"
+    if writes:
+        return "W"
+    if reads:
+        return "R" if not unknown else "R?"
+    return "?"
+
+
+def _merged_access(flows: list[dict]) -> str:
+    kinds = {_access_kind(f) for f in flows}
+    if not kinds:
+        return ""
+    if kinds & {"R/W", "W"} and kinds & {"R", "R?"}:
+        return "R/W"
+    if kinds & {"W"}:
+        return "W"
+    if kinds & {"R", "R?"}:
+        return "R" if kinds <= {"R"} else "R?"
+    return "?"
+
+
+def render_table_access_png(kb: KnowledgeBase, path: Path) -> bool:
+    """Which business area reads or writes which table, counted from the traced request paths. Exact, one cell per pair."""
+    tables = sorted({tb for f in kb.flows for tb in f["tables"]})
+    areas = [m for m in kb.modules if any(f["module"] == m.key and f["tables"] for f in kb.flows)]
+    if not tables or not areas:
         return False
-    import math
-    radius = max(2.5, len(modules) * 0.6)
-    positions = {}
-    for index, module in enumerate(modules):
-        angle = 2 * math.pi * index / len(modules)
-        positions[module.name] = (radius * math.cos(angle), radius * math.sin(angle))
-    fig, ax = plt.subplots(figsize=(9, 8))
-    for m in modules:
-        x, y = positions[m.name]
-        _box(ax, x, y, f"{m.name}\n{m.module_id}", LAYER_COLOURS["Module"], width=2.0, height=0.8)
-    for rel in module_relations(kb):
-        if rel.source in positions and rel.target in positions:
-            _arrow(ax, positions[rel.source], positions[rel.target], rel.label, rel.confidence != "Confirmed",
-                   width=2.0, height=0.8)
-    if not module_relations(kb):
-        ax.text(0, 0, "No cross-module imports or foreign keys were evidenced.", ha="center", fontsize=9)
-    lim = radius + 1.8
-    _finish(fig, ax, path, "Module dependencies (from imports and foreign keys)", (-lim, lim), (-lim, lim))
+    counts = [[sum(1 for f in kb.flows if f["module"] == m.key and tb in f["tables"]) for tb in tables] for m in areas]
+    access = [[_merged_access([f for f in kb.flows if f["module"] == m.key and tb in f["tables"]]) for tb in tables] for m in areas]
+    top = max(max(row) for row in counts) or 1
+    fig, ax = plt.subplots(figsize=(max(8, 0.75 * len(tables) + 3), 0.42 * len(areas) + 2.4))
+    image = ax.imshow(counts, cmap="Blues", vmin=0, vmax=top + 0.5, aspect="auto")
+    for i, row in enumerate(counts):
+        for j, v in enumerate(row):
+            if v:
+                ax.text(j, i, f"{v}\n{access[i][j]}", ha="center", va="center", fontsize=8.5,
+                        color="white" if v > top / 2 else "#111827")
+    ax.set_xticks(range(len(tables)))
+    ax.set_xticklabels(tables, rotation=45, ha="left", fontsize=9)
+    ax.xaxis.tick_top()
+    ax.set_yticks(range(len(areas)))
+    ax.set_yticklabels([m.name for m in areas], fontsize=10)
+    ax.set_title("Which business area reads or writes which table", fontsize=13, loc="left", pad=44)
+    fig.text(0.01, -0.02, "Top number: request paths. R = reads, W = writes (from the repository method names). "
+             "? = the method name does not say; R? = reads, but some method name is unclear.",
+             fontsize=8.5, color="#6b7280")
+    ax.tick_params(length=0)
+    for spine in ax.spines.values():
+        spine.set_visible(False)
+    fig.colorbar(image, ax=ax, fraction=0.03, pad=0.02, label="request paths")
+    fig.savefig(path, dpi=150, bbox_inches="tight")
+    plt.close(fig)
     return True
 
 
 def render_data_flow_png(kb: KnowledgeBase, path: Path) -> bool:
-    modules = kb.modules
-    if not modules:
-        return False
-    fig, ax = plt.subplots(figsize=(11, max(3.5, 1.3 * len(modules) + 1.5)))
-    for row, m in enumerate(modules):
+    """A shaded table: one row per business area, the number of screens, endpoints and tables in each column."""
+    rows = []
+    empty = []
+    for m in kb.modules:
         rec = kb.module_records.get(m.key, {})
-        y = -row * 1.4
-        screens = sum(1 for f in rec.get("features", []) if f.get("kind") == "Screen")
-        apis = len(rec.get("apis", []))
-        entities = len(rec.get("entities", []))
-        cells = [
-            (0, f"{m.name}\nScreens: {screens}", "#DBEAFE", screens == 0),
-            (4.6, f"API endpoints: {apis}", "#DCFCE7", apis == 0),
-            (9.2, f"Entities: {entities}", "#FEF3C7", entities == 0),
-        ]
-        for x, label, colour, missing in cells:
-            _box(ax, x, y, label, colour, dashed=missing, width=2.6)
-        if screens and apis:
-            _arrow(ax, (0, y), (4.6, y), "HTTP", False, width=2.6)
-        if apis and entities:
-            _arrow(ax, (4.6, y), (9.2, y), "ORM / SQL", False, width=2.6)
-    lim_y = max(1, len(modules)) * 1.4
-    _finish(fig, ax, path, "Data flow per module (screens, API endpoints, entities)", (-1.8, 11.0), (-lim_y, 1.2))
+        screens = sum(1 for f in rec.get("features", []) if f.get("kind") == "Screen" and f["name"].split(" screen ")[-1].startswith("/"))
+        endpoints = len(rec.get("apis", []))
+        tables = len(rec.get("entities", []))
+        if screens or endpoints or tables:
+            rows.append((m.name, screens, endpoints, tables))
+        else:
+            empty.append(m.name)
+    if not rows:
+        return False
+    rows.sort(key=lambda r: -(r[1] + r[2] + r[3]))
+    values = [[r[1], r[2], r[3]] for r in rows]
+    fig, ax = plt.subplots(figsize=(8, 0.42 * len(rows) + 2.2))
+    shades = [[(v / max(1, max(col[k] for col in values))) for k, v in enumerate(row)] for row in values]
+    image = ax.imshow(shades, cmap="Blues", vmin=0, vmax=1, aspect="auto")
+    for i, row in enumerate(values):
+        for j, v in enumerate(row):
+            ax.text(j, i, str(v), ha="center", va="center", fontsize=10,
+                    color="white" if shades[i][j] > 0.6 else "#111827")
+    ax.set_xticks([0, 1, 2])
+    ax.set_xticklabels(["Screens", "Endpoints", "Tables"], fontsize=10)
+    ax.xaxis.tick_top()
+    ax.set_yticks(range(len(rows)))
+    ax.set_yticklabels([r[0] for r in rows], fontsize=10)
+    ax.set_title("What each business area contains", fontsize=13, loc="left", pad=28)
+    for spine in ax.spines.values():
+        spine.set_visible(False)
+    ax.tick_params(length=0)
+    if empty:
+        fig.text(0.01, -0.01, f"No screens, endpoints or tables found ({len(empty)}): " + ", ".join(empty),
+                 fontsize=8.5, color="#6b7280")
+    fig.savefig(path, dpi=150, bbox_inches="tight")
+    plt.close(fig)
     return True
+
+FLOW_FILL = {"Page": "#dbeafe", "Endpoint": "#fde68a", "Controller": "#fbcfe8", "Service": "#c7d2fe",
+             "Repository": "#bbf7d0", "Table": "#fed7aa", "External": "#e9d5ff"}
+
+
+def render_module_flow_png(module_name: str, flows: list[dict], path: Path) -> bool:
+    """One module's exact flows as columns: screen, endpoint, controller, service, repository, table."""
+    from autotest_architect.reporting.html_report import build_graph
+    graph = build_graph(flows)
+    nodes = graph["nodes"]
+    if not nodes:
+        return False
+    scale_x, scale_y = 1 / 100, 1 / 50  # html layout units to matplotlib units
+    positions = {n["id"]: (n["x"] * scale_x, -n["y"] * scale_y) for n in nodes}
+    width = max(x for x, _ in positions.values()) + 3.0
+    height = -min(y for _, y in positions.values()) + 2.0
+    fig, ax = plt.subplots(figsize=(max(6.0, width * 1.1), max(3.0, height * 0.9)))
+    for edge in graph["edges"]:
+        if edge["from"] in positions and edge["to"] in positions:
+            _arrow(ax, positions[edge["from"]], positions[edge["to"]], "", False, width=2.2, height=0.6)
+    for node in nodes:
+        x, y = positions[node["id"]]
+        label = node["label"] if len(node["label"]) <= 34 else node["label"][:33] + "…"
+        patch = f"{node['layer']}\n{label}"
+        _box(ax, x, y, patch, FLOW_FILL.get(node["layer"], "#FFFFFF"), width=2.2, height=0.6)
+    _finish(fig, ax, path, f"{module_name}: how a request reaches the database (read left to right)",
+            (-0.8, width), (min(y for _, y in positions.values()) - 1.0, 1.0))
+    return True
+
+
+def write_module_diagrams(kb: KnowledgeBase, architecture_dir: Path) -> dict[str, str]:
+    """One picture per module that has flows, in the diagrams/modules folder. A failure is recorded, never hidden."""
+    folder = architecture_dir / "modules"
+    folder.mkdir(parents=True, exist_ok=True)
+    written: dict[str, str] = {}
+    access = architecture_dir / "table_access.png"  # the request paths exist only after the flows are built
+    try:
+        if render_table_access_png(kb, access):
+            written["table_access.png"] = str(access)
+    except Exception as exc:  # a failed picture is reported, never silently replaced
+        log.error("Table access picture failed: %s", exc)
+        kb.limitations.append(f"Diagram image table_access.png could not be rendered: {exc}")
+    for module in kb.modules:
+        flows = [f for f in kb.flows if f["module"] == module.key]
+        if not flows:
+            continue
+        name = re.sub(r"[^A-Za-z0-9]+", "_", module.name).strip("_") + ".png"
+        path = folder / name
+        try:
+            if render_module_flow_png(module.name, flows, path):
+                written[f"modules/{name}"] = str(path)
+        except Exception as exc:  # a failed picture is reported, never silently replaced
+            log.error("Module diagram failed for %s: %s", module.name, exc)
+            kb.limitations.append(f"Module diagram for {module.name} could not be drawn: {exc}")
+    return written
 
 
 def write_diagrams(kb: KnowledgeBase, architecture_dir: Path) -> dict[str, str]:
@@ -276,4 +475,5 @@ def write_diagrams(kb: KnowledgeBase, architecture_dir: Path) -> dict[str, str]:
         except Exception as exc:  # a failed render is reported, never silently replaced
             log.error("PNG render failed for %s: %s", name, exc)
             kb.limitations.append(f"Diagram image {name} could not be rendered: {exc}")
+    written.update(write_module_diagrams(kb, architecture_dir))
     return written

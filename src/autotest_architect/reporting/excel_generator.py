@@ -338,24 +338,61 @@ def _coverage_gaps(ws, kb: KnowledgeBase) -> None:
 
 
 # ----------------------------------------------------------------------------- 7 Explanations
+def _first_sentence(text: str) -> str:
+    text = (text or "").strip()
+    if not text:
+        return ""
+    head = text.split(". ")[0].rstrip(".")
+    return head + "."
+
+
 def _explanations(ws, kb: KnowledgeBase) -> None:
     if not kb.explanations_requested:
         title_block(ws, "Module explanations",
                     "Not requested for this run. Run the analysis again with explanations set to yes to add them.")
         return
+    from autotest_architect.reporting.plain_language import endpoints_for_module, module_purpose
     start = title_block(ws, "Module explanations",
-                        "One row per module and submodule. Where the code gives no evidence, the cell says so and the "
-                        "row lists it under 'Evidence gaps'.")
-    headers = ["Module ID", "Name", "Type", "Parent module", "Status"] + SECTIONS + ["Evidence gaps"]
+                        "Section A: one row per module, with each API endpoint in plain language. "
+                        "Section B: the full detailed explanation of each module and submodule.")
+    row = section(ws, start, "A. Modules at a glance")
+    headers = ["Module ID", "Module", "Status", "Purpose", "Screens", "API endpoints (what each one does)",
+               "Tables used", "Rules", "Evidence gaps"]
+    summary = []
+    for m in kb.modules:
+        rec = kb.module_records.get(m.key, {})
+        detail = next((r for r in kb.explanations if r["module_id"] == m.module_id and r["type"] == "Module"), {})
+        flows = [f for f in kb.flows if f["module"] == m.key]
+        endpoints = endpoints_for_module(rec, flows)
+        screens = [f["name"].split(" screen ")[-1] for f in rec.get("features", []) if f.get("kind") == "Screen"]
+        tables = sorted({tb for f in flows for tb in f["tables"]})
+        summary.append((
+            m.module_id, m.name, m.status,
+            module_purpose(m.name, rec.get("apis", [])),
+            f"{len(screens)}: " + ", ".join(screens) if screens else "none found",
+            "\n".join(f"{e['endpoint']}: {e['description']} Called from: {e['called_by']}." for e in endpoints) or "No API endpoints.",
+            ", ".join(tables) or "none found",
+            f"{len(rec.get('rules', []))}",
+            ", ".join(m.limitations[:3]) or "none",
+        ))
+    first, end = table(ws, row, headers, summary or [(NO_TEST_MARKER, "", "", "", "", "", "", "", "")])
+    status_formatting(ws, headers.index("Status") + 1, first, first + max(len(summary), 1) - 1)
+    row = end + 2
+    row = section(ws, row, "B. Detailed explanation of each module and submodule")
+    detail_headers = ["Module ID", "Name", "Type", "Parent module", "Status"] + SECTIONS + ["Evidence gaps"]
     rows = [[rec["module_id"], rec["name"], rec["type"], rec["parent"], rec["status"]] +
             [rec.get(s, "") for s in SECTIONS] + [", ".join(rec.get("evidence_gaps", [])) or "none"]
             for rec in kb.explanations]
-    first, _end = table(ws, start, headers, rows or [(NO_TEST_MARKER, "", "", "", "")])
-    status_formatting(ws, headers.index("Status") + 1, first, first + max(len(rows), 1) - 1)
+    write_table(ws, row, detail_headers, rows or [(NO_TEST_MARKER, "", "", "", "")], freeze=False, autofilter=False)
     ws.column_dimensions["A"].width = 14
-    ws.column_dimensions["B"].width = 28
-    for col in range(6, len(headers) + 1):
-        ws.column_dimensions[ws.cell(row=start, column=col).column_letter].width = 60
+    ws.column_dimensions["B"].width = 24
+    ws.column_dimensions["C"].width = 16
+    ws.column_dimensions["D"].width = 44
+    ws.column_dimensions["E"].width = 22
+    ws.column_dimensions["F"].width = 90
+    ws.column_dimensions["G"].width = 34
+    ws.column_dimensions["H"].width = 10
+    ws.column_dimensions["I"].width = 34
 
 
 # ----------------------------------------------------------------------------- 8 Discovery Log

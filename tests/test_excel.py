@@ -102,7 +102,7 @@ def test_explanations_sheet_says_not_requested_when_skipped(run_crud):
 def test_explanation_sheet_has_twenty_part_structure_when_requested(run_fs):
     wb = load_workbook(run_fs.kb.run["workbook"]["path"])
     ws = wb[EXPLAIN]
-    headers = [c.value for c in ws[_header(ws, "Module ID")]]
+    headers = [c.value for c in ws[_header(ws, "Parent module")]]  # the detailed table
     assert "Module overview" in headers and "Business purpose" in headers and "Source references" in headers
     assert "Evidence gaps" in headers
 

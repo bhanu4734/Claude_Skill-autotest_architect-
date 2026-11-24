@@ -14,6 +14,7 @@ from typing import Any
 from autotest_architect import __version__
 from autotest_architect.knowledge_base import KnowledgeBase
 from autotest_architect.logger import get_logger
+from autotest_architect.reporting.plain_language import endpoints_for_module, module_purpose
 
 log = get_logger("report")
 
@@ -60,6 +61,21 @@ def _layout(nodes: dict[str, dict]) -> None:
             node["y"] = 60 + row * ROW_HEIGHT
 
 
+def _clean_rule(text: str) -> str:
+    """Rule text as a sentence: stray colons and spaces removed."""
+    return (text or "").strip().rstrip(":. ").strip()
+
+
+def _unique_names(items) -> list[str]:
+    seen: set[str] = set()
+    out: list[str] = []
+    for item in items:
+        if item and item not in seen:
+            seen.add(item)
+            out.append(item)
+    return out
+
+
 def build_report_data(kb: KnowledgeBase, workbook_name: str) -> dict[str, Any]:
     project = kb.project
     graph = build_graph(kb.flows)
@@ -69,11 +85,22 @@ def build_report_data(kb: KnowledgeBase, workbook_name: str) -> dict[str, Any]:
     modules = []
     for module in kb.modules:
         flow_count = sum(1 for f in kb.flows if f["module"] == module.key)
+        rec = kb.module_records.get(module.key, {})
         modules.append({
             "id": module.module_id, "key": module.key, "name": module.name, "code": module.code,
             "status": module.status, "layers": module.layers, "submodules": module.submodules,
             "limitations": module.limitations, "flows": flow_count,
+            "screens": sum(1 for f in rec.get("features", []) if f.get("kind") == "Screen"),
+            "forms": len({f.get("form_name") for f in rec.get("fields", [])}),
+            "endpoints": len(rec.get("apis", [])), "tables": len(rec.get("entities", [])),
+            "tests": sum(1 for t in kb.test_cases if t.get("module_id") == module.module_id),
             "explanations": explanations.get(module.module_id, []),
+            "endpoints_plain": endpoints_for_module(rec, [f for f in kb.flows if f["module"] == module.key]),
+            "purpose": module_purpose(module.name, rec.get("apis", [])),
+            "screen_names": _unique_names(f["name"].split(" screen ")[-1] for f in rec.get("features", [])
+                                          if f.get("kind") == "Screen" and f["name"].split(" screen ")[-1].startswith("/")),
+            "table_names": sorted({tb for f in kb.flows if f["module"] == module.key for tb in f["tables"]}),
+            "rules": _unique_names(_clean_rule(r.get("text", "")) for r in rec.get("rules", [])),
         })
     test_sheet_counts: dict[str, int] = {}
     for test in kb.test_cases:
@@ -102,6 +129,7 @@ def build_report_data(kb: KnowledgeBase, workbook_name: str) -> dict[str, Any]:
         "catalogue": kb.catalogue,
         "tests": {"by_category": test_sheet_counts, "metrics": kb.coverage.get("metrics", {}),
                   "quality": kb.coverage.get("quality", {}),
+                  "design_vs_execution": kb.coverage.get("design_vs_execution", {}),
                   "discovery_completeness": kb.coverage.get("discovery_completeness", "")},
         "gaps": kb.coverage.get("gaps", [])[:600],
         "limitations": kb.limitations,

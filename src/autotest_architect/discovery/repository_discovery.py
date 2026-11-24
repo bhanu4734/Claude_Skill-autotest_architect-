@@ -111,6 +111,7 @@ class ProjectInventory:
     ci_files: list[str] = field(default_factory=list)
     deployment_files: list[str] = field(default_factory=list)
     test_files: list[str] = field(default_factory=list)
+    generated_files: list[str] = field(default_factory=list)   # HTML pages this tool wrote or its templates
     diagram_candidates: list[str] = field(default_factory=list)
     env_variables: dict[str, list[str]] = field(default_factory=dict)   # NAME -> files (no values)
     env_files_skipped: list[str] = field(default_factory=list)          # .env files whose contents were not read
@@ -130,6 +131,15 @@ class ProjectInventory:
 def _add_framework(inv: ProjectInventory, name: str, layer: str, evidence: str) -> None:
     if not any(f["name"] == name for f in inv.frameworks):
         inv.frameworks.append({"name": name, "layer": layer, "evidence": evidence})
+
+
+GENERATED_MARKERS = ('id="report-data"', "__REPORT_DATA__")
+
+
+def is_generated_page(path: Path) -> bool:
+    """An HTML page carrying this tool's data marker is an output or a template of the tool, not a page of the application."""
+    text = read_text(path, 2_000_000) or ""
+    return any(marker in text for marker in GENERATED_MARKERS)
 
 
 def _walk(config: Config) -> list[Path]:
@@ -197,6 +207,10 @@ def scan_repository(config: Config) -> ProjectInventory:
             size = path.stat().st_size
         except OSError:
             continue
+        if category == "source" and language == "HTML" and is_generated_page(path):
+            # a page this tool writes (or its template): it is output, not the application under test
+            inv.generated_files.append(rel)
+            continue
         if size > config.max_file_bytes and category in ("source", "config", "ci", "deployment", "test"):
             inv.limitations.append(f"Skipped oversized file (> {config.max_file_bytes} bytes): {rel}")
             continue
@@ -204,7 +218,7 @@ def scan_repository(config: Config) -> ProjectInventory:
         if category in ("source", "config", "ci", "deployment"):
             sha = sha256_file(path)
         inv.files.append(SourceFile(rel=rel, language=language or "", category=category, size=size, sha256=sha))
-        if language:
+        if language and category in ("source", "config", "ci", "deployment"):  # test code is not the application
             inv.language_counts[language] = inv.language_counts.get(language, 0) + 1
 
         if category == "test":
@@ -231,7 +245,9 @@ def scan_repository(config: Config) -> ProjectInventory:
         if category == "source" or category == "config" or category == "deployment":
             if name_lower in ("docker-compose.yml", "docker-compose.yaml", "compose.yml", "compose.yaml"):
                 _parse_compose(inv, path, rel)
-        if name_lower.startswith(".env") and not config.read_env:
+        if category == "test":
+            pass  # test fixtures hold sample env files; they are not this project's configuration
+        elif name_lower.startswith(".env") and not config.read_env:
             inv.env_files_skipped.append(rel)  # listed by name only; contents are not read without permission
         elif category == "config" or name_lower.startswith(".env"):
             _scan_settings_file(inv, path, rel)
@@ -375,6 +391,8 @@ def _finalise_limitations(inv: ProjectInventory) -> None:
         inv.limitations.append("No backend framework or analysable source detected.")
     if inv.test_files:
         inv.limitations.append(f"{len(inv.test_files)} existing test files were inventoried but not used as application evidence.")
+    if inv.generated_files:
+        inv.limitations.append(f"{len(inv.generated_files)} generated report page(s) of this tool were skipped as application evidence.")
     inv.databases = sorted(set(inv.databases))
     inv.entry_points = sorted(set(inv.entry_points))
     inv.diagram_candidates = sorted(set(inv.diagram_candidates))

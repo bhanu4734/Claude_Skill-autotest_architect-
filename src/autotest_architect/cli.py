@@ -120,6 +120,9 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         result = Orchestrator(config).run()
+    except PermissionError as exc:  # usually an output file is open in Word or Excel
+        print(f"ERROR: could not write {exc.filename}. It is open in another program. Close it and run again.", file=sys.stderr)
+        return 1
     except Exception as exc:  # report the exact failure; the log holds the traceback
         print(f"ERROR: analysis failed: {exc}. See {config.logs_dir / 'analysis.log'}", file=sys.stderr)
         raise

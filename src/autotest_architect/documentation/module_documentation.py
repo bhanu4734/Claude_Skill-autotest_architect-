@@ -1,4 +1,4 @@
-﻿"""Module explanation engine: 20 evidence-based sections per module and per submodule.
+﻿"""Module explanation engine: 18 evidence-based sections per module and per submodule.
 
 Every section is assembled from discovered evidence. Where the repository offers nothing, the section
 says "Not evidenced in repository" and is listed under evidence gaps. Business purpose is only taken
@@ -34,11 +34,14 @@ def _bullet(items: list[str]) -> str:
 def _purpose(root: Path, kb: KnowledgeBase, key: str, name: str) -> tuple[str, bool]:
     hits: list[str] = []
     pattern = re.compile(rf"\b{re.escape(key)}s?\b|\b{re.escape(name)}\b", re.I)
+    other_names = [m.name.lower() for m in kb.modules if m.key != key and m.name.lower() != name.lower()]
     for doc in kb.project.get("doc_files", [])[:40]:
         text = read_text(root / doc, 300_000) or ""
         for line in text.splitlines():
             clean = line.strip()
-            if clean and len(clean) < 400 and pattern.search(clean):
+            # a line that names several other modules describes the whole application, not this module
+            crowded = sum(1 for other in other_names if re.search(rf"\b{re.escape(other)}s?\b", clean, re.I)) >= 2
+            if clean and len(clean) < 400 and pattern.search(clean) and not crowded:
                 hits.append(f'"{clean}" ({doc})')
                 if len(hits) >= 3:
                     return "\n".join(f"- {h}" for h in hits), True

@@ -349,10 +349,13 @@ def _scan_roles(rel: str, text: str, out: list[Evidence]) -> None:
 PAGE_KINDS = frozenset({"field", "api_call"})
 
 
+APP_SHELL_KEY = "app_shell"
+
+
 def _project_key(root: Path) -> str:
-    """Module key used for pages whose file name says nothing about the business area (index.html, App.jsx)."""
-    words = split_words(root.name)  # the whole folder name: "components_only" stays a name, not one generic word
-    return "_".join(words) or "app"
+    """Module key for pages whose file name says nothing about the business area (index.html, App.jsx). It is named
+    'Application shell', not after the folder: the folder name is not a business area."""
+    return APP_SHELL_KEY
 
 
 COMPONENT_DEF = re.compile(
