@@ -116,3 +116,46 @@ def test_each_outside_call_gets_a_request_test_and_no_response_claim(tmp_path):
         assert "verified" not in text, t["test_case_id"]
     assert not any(t["test_category"] == "API" and "returns" in t["expected_result"].lower()
                    and "patients" in t["test_scenario"] for t in result.kb.test_cases)
+
+
+FORM_SCREEN = """import 'package:flutter/material.dart';
+
+class CheckoutScreen extends StatelessWidget {
+  @override
+  Widget build(BuildContext context) {
+    return Form(
+      child: Column(children: [
+        TextFormField(
+          decoration: InputDecoration(labelText: 'Email address'),
+          keyboardType: TextInputType.emailAddress,
+          maxLength: 50,
+          validator: (value) {
+            if (value == null || value.isEmpty) {
+              return 'Enter a valid email';
+            }
+            return null;
+          },
+        ),
+        ElevatedButton(
+          onPressed: () => Navigator.pushNamed(context, '/cart'),
+          child: Text('Next'),
+        ),
+      ]),
+    );
+  }
+}
+"""
+
+
+def test_dart_form_fields_navigation_and_messages_are_found(tmp_path):
+    project = tmp_path / "shop"
+    _write(project, "pubspec.yaml", "name: shop\ndependencies:\n  flutter:\n    sdk: flutter\n")
+    _write(project, "lib/features/checkout/screens/checkout_screen.dart", FORM_SCREEN)
+    result = Orchestrator(Config(project_root=project, output_dir=tmp_path / "out", resume=False)).run()
+    fields = [e for e in result.kb.evidence if e.kind == "field"]
+    assert any(f.data["label"] == "Email address" and f.data["html_type"] == "email" and f.data["max_length"] == 50
+               and f.data["required"] == "Yes" for f in fields), [f.data for f in fields]
+    assert any(e.kind == "nav" and e.data["path"] == "/cart" for e in result.kb.evidence)
+    assert any(e.kind == "rule" and "Enter a valid email" in e.data["text"] for e in result.kb.evidence)
+    assert any("email" in f["name"].lower()
+               for rec in result.kb.module_records.values() for f in rec.get("fields", []))

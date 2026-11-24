@@ -27,6 +27,13 @@ URI_VARIABLE = re.compile(r"Uri\.parse\(\s*([A-Za-z_]\w*)\s*\)")
 SCREEN_NAME = re.compile(r"(Screen|Page)$")
 CLASS_DECL = re.compile(r"\bclass\s+(\w+)")
 PLACEHOLDER = re.compile(r"\$\{?(\w+)\}?")
+FIELD_CALL = re.compile(r"\bTextFormField\s*\(|\bTextField\s*\(")
+LABEL = re.compile(r"labelText\s*:\s*['\"]([^'\"]+)['\"]|hintText\s*:\s*['\"]([^'\"]+)['\"]")
+MAX_LENGTH = re.compile(r"maxLength\s*:\s*(\d+)")
+KEYBOARD = re.compile(r"TextInputType\.(\w+)")
+VALIDATOR = re.compile(r"validator\s*:\s*\(?\w*\)?\s*(?:=>|\{)")
+NAVIGATION = re.compile(r"Navigator\.(?:pushNamed|pushReplacementNamed)\(\s*context\s*,\s*['\"]([^'\"]+)['\"]|context\.(?:go|push)\(\s*['\"]([^'\"]+)['\"]")
+VALIDATOR_MESSAGE = re.compile(r"return\s+['\"]([^'\"]{3,120})['\"]\s*;")
 CALL_WINDOW = 400  # characters after a Uri.parse in which its http call must appear
 CALL_LEAD = 60     # characters before a Uri.parse, for calls written as http.get(Uri.parse(...))
 
@@ -67,7 +74,51 @@ def collect_base_urls(root: Path, inventory: ProjectInventory, max_bytes: int) -
     return bases
 
 
+def _scan_forms(rel: str, text: str, evidence: list[Evidence]) -> None:
+    """Text fields: label or hint, maximum length, keyboard type and whether a validator is attached."""
+    for match in FIELD_CALL.finditer(text):
+        window = text[match.start():match.start() + 700]
+        label = LABEL.search(window)
+        if not label:
+            continue
+        name = label.group(1) or label.group(2)
+        keyboard = KEYBOARD.search(window)
+        html_type = {"emailAddress": "email", "number": "number", "phone": "tel"}.get(
+            keyboard.group(1) if keyboard else "", "text")
+        max_length = MAX_LENGTH.search(window)
+        has_validator = bool(VALIDATOR.search(window))
+        owner = ""
+        for decl in CLASS_DECL.finditer(text[:match.start()]):
+            owner = decl.group(1)
+        evidence.append(Evidence("field", rel, line_at(text, match.start()), chain_from_file(rel), {
+            "form": owner or Path(rel).stem, "name": re.sub(r"\W+", "_", name).strip("_").lower(), "label": name,
+            "source": "Frontend form", "html_type": html_type,
+            "required": "Yes" if has_validator else "Not evidenced",
+            "max_length": int(max_length.group(1)) if max_length else None,
+            "min_length": None, "min_value": None, "max_value": None, "pattern": ""}))
+
+
+def _scan_navigation(rel: str, text: str, evidence: list[Evidence]) -> None:
+    for match in NAVIGATION.finditer(text):
+        path = match.group(1) or match.group(2)
+        evidence.append(Evidence("nav", rel, line_at(text, match.start()), chain_from_path(path), {
+            "label": path.strip("/") or "home", "path": path}))
+
+
+def _scan_validation_messages(rel: str, text: str, evidence: list[Evidence]) -> None:
+    """Validator functions return the message to show. Each message states a rule the field must meet."""
+    for validator in VALIDATOR.finditer(text):
+        body = text[validator.end():validator.end() + 300]
+        for message in VALIDATOR_MESSAGE.finditer(body):
+            evidence.append(Evidence("rule", rel, line_at(text, validator.end()) , chain_from_file(rel), {
+                "text": f"Validation message: '{message.group(1)}'", "kind": "Validation"}))
+            break
+
+
 def scan_dart(rel: str, text: str, bases: dict[str, str], evidence: list[Evidence]) -> None:
+    _scan_forms(rel, text, evidence)
+    _scan_navigation(rel, text, evidence)
+    _scan_validation_messages(rel, text, evidence)
     stem = Path(rel).stem
     for match in SCREEN.finditer(text):
         if not SCREEN_NAME.search(match.group(1)):

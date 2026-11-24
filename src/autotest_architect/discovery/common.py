@@ -156,6 +156,8 @@ def chain_from_file(rel_path: str) -> list[str]:
     chain = chain_from_name(stem) if stem else []
     if not chain and dirs:
         key = normalize_token(dirs[-1])
+        if not key and re.search(r"\d", dirs[-1]):
+            key = re.sub(r"[^a-z0-9]", "", dirs[-1].lower())  # a numbered folder (module07) is itself the name
         if key:
             chain = [key]
     return chain
@@ -164,7 +166,8 @@ def chain_from_file(rel_path: str) -> list[str]:
 def chain_from_name(name: str) -> list[str]:
     """Resource chain from a class or file stem: CreateOrderRequest -> [order]; EmployeeLeave -> [employee, leave].
     Generic words are skipped, so the first business word is used."""
-    words = [w for w in split_words(name) if w not in GENERIC_TOKENS and w not in FILE_SUFFIX_WORDS and not w.isdigit()]
+    words = [re.sub(r"\d+$", "", w) for w in split_words(name)]  # Page07 -> page, so the generic word is recognised
+    words = [w for w in words if w and w not in GENERIC_TOKENS and w not in FILE_SUFFIX_WORDS and not w.isdigit()]
     chain: list[str] = []
     for word in words[:2]:
         key = singular(word)

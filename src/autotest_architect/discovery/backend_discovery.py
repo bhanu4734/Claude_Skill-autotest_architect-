@@ -16,12 +16,13 @@ from autotest_architect.discovery.common import (
     Evidence, chain_from_file, chain_from_name, chain_from_path, line_at, normalize_token, read_text,
 )
 from autotest_architect.discovery.database_discovery import collect_dbset_names
+from autotest_architect.discovery.go_backend import scan_go
 from autotest_architect.discovery.repository_discovery import ProjectInventory
 from autotest_architect.logger import get_logger
 
 log = get_logger("backend")
 
-BACKEND_LANGUAGES = frozenset({"Python", "JavaScript", "TypeScript", "Java", "Kotlin", "C#"})
+BACKEND_LANGUAGES = frozenset({"Python", "JavaScript", "TypeScript", "Java", "Kotlin", "C#", "Go"})
 HTTP_VERBS = {"get": "GET", "post": "POST", "put": "PUT", "patch": "PATCH", "delete": "DELETE"}
 CRUD_BY_METHOD = {"GET": "Read", "POST": "Create", "PUT": "Update", "PATCH": "Update", "DELETE": "Delete", "ANY": ""}
 AUTH_NAME_RE = re.compile(r"login_required|jwt_required|requires?_?auth|auth_required|token_required|authenticated|"
@@ -656,6 +657,8 @@ def scan_backend(root: Path, inventory: ProjectInventory, max_bytes: int) -> tup
                 _scan_jvm(rel, text, evidence)
             elif language == "C#":
                 _scan_csharp(rel, text, evidence, dbsets)
+            elif language == "Go":
+                scan_go(rel, text, evidence)
             _record_roles(rel, text, evidence)
         except Exception as exc:  # one unusual file must not stop the analysis of the rest of the project
             log.exception("Backend analysis failed for %s", rel)

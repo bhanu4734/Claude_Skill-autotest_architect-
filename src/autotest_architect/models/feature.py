@@ -20,6 +20,7 @@ class Feature:
     confidence: str = "Confirmed"
     coverage_status: str = "Not Tested"
     component: str = ""             # UI component rendered by the route, when evidenced
+    props: list[str] = field(default_factory=list)   # props the component receives; each one gets a test
 
 
 @dataclass

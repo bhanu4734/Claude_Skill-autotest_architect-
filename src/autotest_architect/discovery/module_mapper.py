@@ -55,6 +55,33 @@ def _code(key: str, taken: set[str]) -> str:
     return code
 
 
+def _link_pages_to_endpoints(evidence: list[Evidence]) -> None:
+    """A page that calls an endpoint belongs to the endpoint's module. The shared API path is the evidence, so no
+    name list is needed for pages such as LoginPage -> /api/auth/login. Only pages whose calls agree on one module move."""
+    from collections import Counter
+    from autotest_architect.discovery.module_builder import normalise_path
+    endpoint_module = {}
+    for item in evidence:
+        if item.kind == "endpoint" and item.module_key:
+            endpoint_module[(item.data["method"], normalise_path(item.data["path"]))] = item.module_key
+    targets_by_file: dict[str, Counter] = {}
+    for item in evidence:
+        if item.kind == "api_call":
+            target = endpoint_module.get((item.data["method"], normalise_path(item.data["path"])))
+            if target:
+                targets_by_file.setdefault(item.file, Counter())[target] += 1
+    for item in evidence:
+        if item.kind not in ("page", "route", "field", "action") or item.file not in targets_by_file:
+            continue
+        targets = targets_by_file[item.file]
+        if len(targets) != 1:
+            continue  # calls that point at several modules do not decide the page's module
+        target = next(iter(targets))
+        if item.module_key != target:
+            item.module_key = target
+            item.chain = [target] + [token for token in item.chain if token != target]
+
+
 def _merge_aliases(evidence: list[Evidence]) -> None:
     """Rewrite module keys so that each alias group uses one key: the one with the most evidence."""
     counts: Counter = Counter(e.module_key for e in evidence if e.module_key)
@@ -70,6 +97,7 @@ def _merge_aliases(evidence: list[Evidence]) -> None:
 
 def build_module_catalog(evidence: list[Evidence]) -> tuple[list[Module], list[Evidence]]:
     """Return (modules sorted by key with IDs, unassigned evidence that matched no anchored module)."""
+    _link_pages_to_endpoints(evidence)
     _merge_aliases(evidence)
     # a call from this repository to a service outside it anchors its module, so the request is tested in context
     anchored = {e.module_key for e in evidence if e.module_key and (

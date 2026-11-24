@@ -76,6 +76,8 @@ def generate_test_cases(kb: KnowledgeBase) -> tuple[list[TestCase], int]:
                    features=rec.get("features", []))
         for tc in _screen_tests(ctx):
             add(tc)
+        for tc in _component_prop_tests(ctx):
+            add(tc)
         for tc in _api_tests(ctx):
             add(tc)
         for tc in _client_call_tests(ctx):
@@ -236,6 +238,23 @@ def _api_tests(ctx: _Ctx) -> list[TestCase]:
 
 
 # ----------------------------------------------------------------------------- fields
+def _component_prop_tests(ctx: _Ctx) -> list[TestCase]:
+    """One functional test per prop a UI component receives: the value passed in must be the value shown."""
+    out: list[TestCase] = []
+    for feature in ctx.features:
+        component = feature.get("component") or feature.get("name", "component")
+        source = (feature.get("source_refs") or [""])[0]
+        for prop in feature.get("props", []):
+            out.append(_base(ctx, scenario=f"Verify {component} shows the value of prop '{prop}'", category="Functional",
+                             priority="Medium", severity="Medium",
+                             steps=[f"Render {component} with a synthetic value for '{prop}'.",
+                                    "Check the rendered output."],
+                             expected=f"{component} renders the value passed in '{prop}' in its output.",
+                             source=source, feature=feature,
+                             test_data=f"Synthetic value for '{prop}'.", feasibility="High"))
+    return out
+
+
 def _client_call_tests(ctx: _Ctx) -> list[TestCase]:
     """One request test per call the app makes to an API outside this repository. The test checks only what the app
     sends; the response belongs to that API and is outside this analysis."""

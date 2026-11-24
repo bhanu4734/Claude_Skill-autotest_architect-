@@ -11,7 +11,7 @@ import re
 from pathlib import Path
 from urllib.parse import urlparse
 
-from autotest_architect.discovery.common import (
+from autotest_architect.discovery.common import (split_words,
     Evidence, chain_from_file, chain_from_name, chain_from_path, clean_label, import_resolves_to, line_at, read_text,
     strip_placeholders,
 )
@@ -351,8 +351,8 @@ PAGE_KINDS = frozenset({"field", "api_call"})
 
 def _project_key(root: Path) -> str:
     """Module key used for pages whose file name says nothing about the business area (index.html, App.jsx)."""
-    chain = chain_from_name(root.name)
-    return chain[0] if chain else "app"
+    words = split_words(root.name)  # the whole folder name: "components_only" stays a name, not one generic word
+    return "_".join(words) or "app"
 
 
 COMPONENT_DEF = re.compile(

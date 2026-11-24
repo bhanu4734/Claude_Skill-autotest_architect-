@@ -1,4 +1,4 @@
-﻿"""Repository discovery: project structure, languages, frameworks, entry points, configuration,
+"""Repository discovery: project structure, languages, frameworks, entry points, configuration,
 CI/CD, deployment, environment variable names and secret-like settings (values are never stored).
 """
 from __future__ import annotations
@@ -22,7 +22,7 @@ LANGUAGE_BY_EXT = {
     ".go": "Go", ".rb": "Ruby", ".php": "PHP", ".rs": "Rust", ".dart": "Dart", ".swift": "Swift",
 }
 ANALYSED_LANGUAGES = frozenset({"Python", "JavaScript", "TypeScript", "Vue", "HTML", "Java", "Kotlin",
-                                "C#", "SQL", "Prisma", "Dart"})
+                                "C#", "SQL", "Prisma", "Dart", "Go"})
 IMAGE_EXT = frozenset({".png", ".jpg", ".jpeg", ".svg", ".pdf", ".gif", ".webp"})
 DIAGRAM_SOURCE_EXT = frozenset({".mmd", ".mermaid", ".puml", ".plantuml", ".drawio", ".dot"})
 DIAGRAM_NAME_HINT = re.compile(r"(architect|diagram|erd|data[-_ ]?flow|system[-_ ]?design|topology|context)", re.I)
@@ -67,7 +67,7 @@ IMAGE_SERVICES = {
 }
 
 SECRET_KEY_RE = re.compile(
-    r"""(?i)\b(password|passwd|pwd|secret(?:[_-]?key)?|client[_-]?secret|api[_-]?key|access[_-]?token|auth[_-]?token|private[_-]?key)"""
+    r"""(?i)\b(\w*?(?:password|passwd|pwd|secret(?:[_-]?key)?|client[_-]?secret|api[_-]?key|access[_-]?token|auth[_-]?token|private[_-]?key))"""
     r"""\s*[:=]\s*(["']?)([^"'\s,;}{]+)""")  # group 2: opening quote (if any), group 3: the value
 ENV_KEY_RE = re.compile(r"^\s*([A-Z][A-Z0-9_]{2,})\s*=", re.M)
 ENV_CODE_RES = [
@@ -113,6 +113,7 @@ class ProjectInventory:
     test_files: list[str] = field(default_factory=list)
     diagram_candidates: list[str] = field(default_factory=list)
     env_variables: dict[str, list[str]] = field(default_factory=dict)   # NAME -> files (no values)
+    env_files_skipped: list[str] = field(default_factory=list)          # .env files whose contents were not read
     secret_findings: list[dict] = field(default_factory=list)            # file, line, key, value masked
     unsupported_languages: dict[str, int] = field(default_factory=dict)
     compose_services: list[dict] = field(default_factory=list)
@@ -230,7 +231,9 @@ def scan_repository(config: Config) -> ProjectInventory:
         if category == "source" or category == "config" or category == "deployment":
             if name_lower in ("docker-compose.yml", "docker-compose.yaml", "compose.yml", "compose.yaml"):
                 _parse_compose(inv, path, rel)
-        if category == "config" or name_lower.startswith(".env"):
+        if name_lower.startswith(".env") and not config.read_env:
+            inv.env_files_skipped.append(rel)  # listed by name only; contents are not read without permission
+        elif category == "config" or name_lower.startswith(".env"):
             _scan_settings_file(inv, path, rel)
 
         if category == "source" and language in ANALYSED_LANGUAGES:
@@ -355,9 +358,13 @@ def _scan_source_file(inv: ProjectInventory, path: Path, rel: str) -> None:
 
 
 def _finalise_limitations(inv: ProjectInventory) -> None:
+    if inv.env_files_skipped:
+        inv.limitations.append(
+            f"Environment file(s) were listed but not read, because reading them was not requested: "
+            f"{', '.join(inv.env_files_skipped[:10])}. Re-run with read-env set to yes to read their keys (values stay masked).")
     if inv.language_counts.get("Dart"):
-        inv.limitations.append("Flutter (Dart): screens and HTTP calls are analysed. Form fields, navigation routes "
-                               "and business rules in Dart are not analysed yet, so they are not reported.")
+        inv.limitations.append("Flutter (Dart): screens, HTTP calls, text fields, navigation and validation messages are "
+                               "analysed. Other widgets and business logic in Dart are not analysed yet.")
     if inv.unsupported_languages:
         listing = ", ".join(f"{lang} ({count} files)" for lang, count in sorted(inv.unsupported_languages.items()))
         inv.limitations.append(f"Languages detected but not analysed by this version: {listing}")

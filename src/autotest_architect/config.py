@@ -37,6 +37,7 @@ class Config:
     diagram_path: Path | None = None
     explanations: bool = False
     resume: bool = True
+    read_env: bool = False   # .env files hold secrets: read their contents only when the user says yes
     max_file_bytes: int = MAX_FILE_BYTES
     extra_excluded_dirs: tuple[str, ...] = field(default_factory=tuple)
 

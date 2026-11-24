@@ -59,7 +59,7 @@ def test_field_recall_on_held_out_forms(scored):
 
 
 def test_unanalysed_backend_is_reported_and_not_marked_complete(scored):
-    app = scored["go_react_unsupported"]
+    app = scored["ruby_react_unsupported"]
     assert app["scores"]["limitation_reported"]["recall"] == 1.0
     assert app["module_status"]["user"] == "Partially Analysed"
 

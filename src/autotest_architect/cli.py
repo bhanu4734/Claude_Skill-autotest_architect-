@@ -35,6 +35,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--explanations", type=_yes_no, default=None,
                         help="Generate detailed explanations for every module: yes or no. Asked interactively if omitted.")
     parser.add_argument("--fresh", action="store_true", help="Ignore resume state and reprocess every module.")
+    parser.add_argument("--read-env", type=_yes_no, default=None,
+                        help=".env files can hold secrets. Read their keys and masked values: yes or no (default no).")
     parser.add_argument("--version", action="version", version=f"autotest-architect {__version__}")
     return parser
 
@@ -108,6 +110,7 @@ def main(argv: list[str] | None = None) -> int:
             diagram_path=Path(args.diagram) if args.diagram else None,
             explanations=explanations,
             resume=not args.fresh,
+            read_env=bool(args.read_env),
         )
     except (FileNotFoundError, ValueError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
