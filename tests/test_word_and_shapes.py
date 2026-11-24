@@ -34,14 +34,12 @@ def test_word_document_is_written_next_to_the_workbook_and_reopens(spring):
     assert len(Document(path).paragraphs) > 20
 
 
-def test_word_document_has_one_chapter_per_module_with_the_required_parts(spring):
+def test_word_document_lists_every_module_once_in_the_overview_table(spring):
     document = Document(spring.kb.run["document"]["path"])
-    headings = [p.text for p in document.paragraphs if p.style.name == "Heading 2"]
-    for module in spring.kb.modules:
-        assert any(module.name in h and module.module_id in h for h in headings), module.name
-    texts = [p.text for p in document.paragraphs]
-    for part in ("What it contains", "How it is useful", "Test cases", "Explanation"):
-        assert any(t == part for t in texts), part
+    table = next(tb for tb in document.tables if tb.rows[0].cells[0].text == "Business area")
+    names = [row.cells[0].text for row in table.rows[1:]]
+    assert sorted(names) == sorted(m.name for m in spring.kb.modules)
+    assert len(names) == len(set(names))
 
 
 def test_word_document_includes_the_architecture_pictures(spring):
@@ -51,7 +49,7 @@ def test_word_document_includes_the_architecture_pictures(spring):
 
 def test_word_document_states_the_scope(spring):
     text = " ".join(p.text for p in Document(spring.kb.run["document"]["path"]).paragraphs)
-    assert "describes only the repository" in text
+    assert "Scope: this repository only" in text
     assert "nothing has been executed" in text.lower()
 
 

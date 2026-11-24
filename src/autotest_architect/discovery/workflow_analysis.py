@@ -72,16 +72,26 @@ def _enum_candidates(rel: str, text: str) -> list[tuple[str, list[str], int]]:
     return found
 
 
+MAX_STATES = 12  # a state machine has a handful of states; a longer list is data (table columns, options)
+
+
 def _is_state_like(name: str, members: list[str]) -> bool:
-    if STATE_NAME_RE.search(name):
-        return len(members) >= 2
-    return len([m for m in members if m.upper() in KNOWN_STATES]) >= 2
+    """A list is a set of states when its name says so (OrderStatus) or when most of its items are known states.
+    A list of table column definitions (code, name, Active, Inactive, flex, center) has few known states and is rejected."""
+    if not 2 <= len(members) <= MAX_STATES:
+        return False
+    constants = all(re.fullmatch(r"[A-Z][A-Z0-9_]+", m) for m in members)  # PRESENT, ABSENT, PAID (enum constants)
+    known = sum(1 for m in members if m.upper().replace(" ", "_") in KNOWN_STATES)
+    if STATE_NAME_RE.search(name) and constants:
+        return True
+    return known >= 2 and known / len(members) >= 0.6
 
 
 def scan_workflows(root: Path, inventory: ProjectInventory, max_bytes: int,
                    db_evidence: list[Evidence], endpoint_evidence: list[Evidence],
                    limitations: list[str]) -> list[Evidence]:
     evidence: list[Evidence] = []
+    seen_state_sets: set[tuple] = set()
     for source in inventory.files:
         if source.category != "source" or source.language not in ("Python", "Java", "Kotlin", "C#", "TypeScript", "JavaScript"):
             continue
@@ -95,7 +105,11 @@ def scan_workflows(root: Path, inventory: ProjectInventory, max_bytes: int,
             limitations.append(f"Could not analyse states in {source.rel} ({type(exc).__name__}: {exc}).")
             continue
         for name, members, line in candidates:
+            signature = tuple(sorted(members))
+            if signature in seen_state_sets:
+                continue  # the same states in another file (an enum and a map of it) are one workflow
             if _is_state_like(name, members):
+                seen_state_sets.add(signature)
                 evidence.append(Evidence("workflow", source.rel, line, chain_from_file(source.rel), {
                     "name": name, "states": members, "source": "enum"}, "Inferred"))
 
@@ -104,7 +118,9 @@ def scan_workflows(root: Path, inventory: ProjectInventory, max_bytes: int,
             continue
         for column in ev.data.get("columns", []):
             values = column.get("check_values") or []
-            if values and STATE_NAME_RE.search(column["name"]):
+            signature = tuple(sorted(values))
+            if values and STATE_NAME_RE.search(column["name"]) and signature not in seen_state_sets:
+                seen_state_sets.add(signature)
                 evidence.append(Evidence("workflow", ev.file, ev.line, ev.chain, {
                     "name": f"{ev.data['name']}.{column['name']}", "states": values, "source": "CHECK constraint"},
                     "Confirmed"))

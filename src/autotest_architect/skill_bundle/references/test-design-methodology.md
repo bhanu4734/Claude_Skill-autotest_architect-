@@ -5,8 +5,7 @@ Source: `src/autotest_architect/test_design/`. Test cases are derived from evide
 ## Techniques
 - **Equivalence partitioning**: a valid representative, invalid partitions (wrong format, non-numeric, malicious-looking text).
 - **Boundary-value analysis**: at and just beyond each evidenced limit (max length, min length, min/max value).
-- **Pairwise combinations**: for each form of up to six fields, a greedy covering array of valid and invalid values
-  keeps every pair of fields covered without exhaustive combinations.
+- **Pairwise combinations**: for each form of up to six fields, a greedy covering array of valid and invalid values.
 - **State transitions**: each evidenced transition gets a positive and a negative test.
 - **Risk-based priority**: authentication and authorisation are Critical; state-changing API calls and constraint
   tests are High; boundaries and format checks Medium; navigation and accessibility Low.
@@ -14,25 +13,26 @@ Source: `src/autotest_architect/test_design/`. Test cases are derived from evide
 ## Coverage by source
 | Evidence | Tests generated |
 |---|---|
-| Screen | Loads and shows its data; navigation link; actions (create, update, delete, approve) |
+| Screen | Loads and shows its data (names the data calls, or says only rendering is checked); navigation; actions |
+| Component with props | One test per prop: the value passed in is the value shown |
 | Endpoint | Valid request; invalid payload (mutating); unauthenticated request (or a clarification when auth is not evidenced); role-denied request |
-| Field | Valid value (frontend forms); mandatory-blank (required); partitions; boundaries; injection text (frontend text) |
+| Call to a service outside the repository | One request test: what the app sends. The response is never tested |
+| Field | Valid value; mandatory-blank; partitions; boundaries; injection text. A controller's inputs are "the request it receives", not a form |
 | Form combination | Pairwise rows across the form's fields |
 | Entity | Primary-key duplicate; NOT NULL per column; UNIQUE per column; foreign-key integrity |
-| Business rule | Rule violation (exceptions) or rule behaviour (service logic) |
+| Business rule | The rule's own text, broken and met |
 | Workflow | Lifecycle through states; each transition; refused transition |
-| External call | Integration with the external service |
-| Client call site | Screen shows data from the endpoint; failure is shown to the user |
+| Client call site | The screen shows data from the endpoint; a failure is shown to the user |
 
 ## Expected results
-Derived from the evidence. Where the source does not state the behaviour, the expected result says so:
-"Requires clarification: the expected response for an unauthenticated request is not evidenced in the source."
-The case is then listed in the Coverage Gaps sheet with an open question. No expectation is invented.
+Derived from the evidence and specific: they name the endpoint, table, column, form or rule they check. Where the
+source does not state the behaviour, the result says so ("Requires clarification: ... is not evidenced in the source")
+and the case is listed in the Coverage Gaps sheet. No expectation is invented. Very short or widely repeated wording
+is reported by the quality check.
 
 ## Synthetic data
-Test data is always synthetic: `qa.user@example.com`, placeholder text, and generated lengths. Injection text is a
-fixed sample used to check safe handling. No real data is written anywhere.
+Test data is always synthetic: `qa.user@example.com`, placeholder text, and generated lengths. No real data is used.
 
 ## IDs
-Module-scoped tests use the module code (EMP-001). API, DB, E2E, INT, AUTH and SEC families are numbered across
-the whole workbook so they are unique. Duplicate scenarios are prevented during generation and re-checked afterwards.
+All test cases are on one sheet (5 Test Cases). Module-scoped tests use the module code (EMP-001). API, DB, E2E, INT,
+AUTH and SEC families are numbered across the whole workbook. Duplicate scenarios are prevented and re-checked.

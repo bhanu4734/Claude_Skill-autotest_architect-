@@ -1,6 +1,6 @@
 # Backend analysis
 
-Source: `src/autotest_architect/discovery/backend_discovery.py`
+Sources: `src/autotest_architect/discovery/backend_discovery.py`, `go_backend.py`, `structure_analysis.py`
 
 ## Endpoints
 | Stack | How endpoints are read |
@@ -11,6 +11,7 @@ Source: `src/autotest_architect/discovery/backend_discovery.py`
 | NestJS | `@Controller` prefix, verb decorators, global prefix from `app.setGlobalPrefix()` |
 | Spring | `@RequestMapping` class prefix, `@GetMapping`, `@PostMapping`, and related annotations |
 | ASP.NET Core | `[Route]`, `[controller]` token, `[HttpGet]` and related attributes |
+| Go | `mux.HandleFunc("GET /items/{id}", h)` and `HandleFunc("/items", h)`; Gin, Echo and chi style `r.GET("/items", h)` |
 
 `crud_op` is derived from the verb: GET is Read, POST to a collection is Create, PUT/PATCH is Update, DELETE is Delete.
 POST to an action path below a resource (`/{id}/approve`) is **Custom action**, not Create.
@@ -21,10 +22,6 @@ POST to an action path below a resource (`/{id}/approve`) is **Custom action**, 
 - `No`: the source declares anonymous access (`[AllowAnonymous]`, `AllowAny`).
 - `Not evidenced`: no declaration found. The workbook asks the team to confirm the expected behaviour; it does not assume.
 - Roles come from role decorators and checks (`@Roles('admin')`, `Authorize(Roles="Admin")`, `hasRole('X')`).
-- Django views and ViewSets inherit auth from the function or class they reference.
-
-Attributes that appear **after** the verb attribute belong to the same handler. The window for each handler runs
-from the previous handler's end to its signature.
 
 ## Validation constraints (DTOs and schemas)
 - Python pydantic: `Field(..., min_length, max_length, ge, le)`.
@@ -32,22 +29,18 @@ from the previous handler's end to its signature.
 - C#: `[Required]`, `[MaxLength]`, `[StringLength(max, MinimumLength=)]`, `[Range]`, `[EmailAddress]`.
 - TypeScript (class-validator): `@IsNotEmpty`, `@MaxLength`, `@Min`, `@Max`, `@IsEmail`.
 
-JPA and EF Core entity classes are excluded here; the database engine reports their columns.
+## Entities
+- JPA and EF Core classes; Django and SQLAlchemy models; Prisma models; SQL `CREATE TABLE`.
+- Go: a struct with `gorm:` tags. The table is the GORM default (snake case, plural: `OrderItem` -> `order_items`).
 
 ## Business rules
-Only what the source states:
-- Exception messages: `raise ValueError("...")`, `throw new Error("...")`, `throw new ArgumentException("...")`.
-- Validation and service functions named `validate*`, `check*`, `can*`, `ensure*`, `calculate*`, `is*`, and similar.
-Each rule keeps its file and line. Rules are never invented from names alone.
+Only what the source states: exception messages (`raise ValueError("...")`, `throw new Error("...")`) and
+validation functions named `validate*`, `check*`, `ensure*`, and similar. Each rule keeps its file and line.
 
 ## Services and integrations
 - Classes ending in Service, Manager, UseCase, Handler, Repository are recorded as services.
-- External calls: HTTP literals (`requests.get('https://...')`, `axios`, `HttpClient`) and known SDKs
-  (Stripe, Twilio, SendGrid, AWS, SMTP, Redis, Kafka, RabbitMQ, Celery, Elasticsearch).
+- Outside calls: HTTP literals and known SDKs (Stripe, Twilio, SendGrid, AWS, SMTP, Redis, Kafka, RabbitMQ).
 
 ## Known limits
-- Prefixes applied across files: Express mounts (nested mounts are followed through each router file),
-  the NestJS global prefix from `setGlobalPrefix`, and Flask `register_blueprint(bp, url_prefix=...)`.
-  The blueprint is matched by its variable name across the repository; a blueprint whose own constructor sets
-  `url_prefix` keeps that prefix.
-- Go, Ruby and PHP servers are not analysed. The module is marked Partially Analysed and the limitation is listed.
+- Go route groups and prefixes are not resolved, and handlers in other packages are named as written.
+- Ruby, PHP, Rust and Swift servers are not analysed. They are listed as limitations.

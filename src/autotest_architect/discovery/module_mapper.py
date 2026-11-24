@@ -39,6 +39,8 @@ def assign_modules(evidence: list[Evidence]) -> list[Evidence]:
 
 def display_name(key: str) -> str:
     """Display name: 'employee' -> 'Employee'; short acronym keys such as 'hr' stay uppercase."""
+    if key == "app_shell":
+        return "Application shell"
     if len(key) <= 2 or key in ACRONYMS:
         return key.upper()
     return " ".join(part.capitalize() for part in key.replace("-", " ").replace("_", " ").split())

@@ -13,6 +13,8 @@ Stages (each one is a checkpoint in progress_manifest.json):
 """
 from __future__ import annotations
 
+import re
+
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -21,7 +23,7 @@ from typing import Any
 from autotest_architect import __version__
 from autotest_architect.architecture.architecture_engine import build_architecture
 from autotest_architect.architecture.diagram_comparator import compare
-from autotest_architect.architecture.diagram_generator import write_diagrams
+from autotest_architect.architecture.diagram_generator import write_module_diagrams, write_diagrams
 from autotest_architect.architecture.catalogue import build_catalogue
 from autotest_architect.architecture.flows import build_flows
 from autotest_architect.architecture.diagram_parser import IMAGE_SUFFIXES, MANUAL_FILE as MANUAL_DIAGRAM_FILE, parse_diagram
@@ -184,8 +186,13 @@ class Orchestrator:
             progress.set_module(module.key, rec.status, hashes, rec.counts(), rec.open_questions)
             progress.checkpoint(f"module:{module.key}", {"status": rec.status})
         result.stages.append("module-processing")
+        _summarise_module_gaps(kb, modules)
+        # a module with no endpoint, screen or table is not a module: it is reported as a limitation, not listed
+        modules[:] = [m for m in modules if m.status != "Blocked" or records_by_key[m.key].client_calls]
+        kb.modules = modules
 
-        kb.module_records = {key: rec.to_dict() for key, rec in records_by_key.items()}
+        kept = {m.key for m in modules}
+        kb.module_records = {key: rec.to_dict() for key, rec in records_by_key.items() if key in kept}
         kb.open_questions = sorted({q for rec in records_by_key.values() for q in rec.open_questions})
         kb.run.update({"modules_reused": result.reused_modules, "modules_processed": result.processed_modules})
 
@@ -211,6 +218,7 @@ class Orchestrator:
         # 5b. exact flows and the component catalogue ----------------------------------------------
         kb.flows = build_flows(kb.evidence)
         kb.catalogue = build_catalogue(kb)
+        kb.diagrams.update(write_module_diagrams(kb, self.config.architecture_dir))  # needs the flows
         progress.checkpoint("flows", {"flows": len(kb.flows), "components": len(kb.catalogue)})
         result.stages.append("flows")
 
@@ -277,3 +285,27 @@ def _project_layers(inventory: ProjectInventory, evidence: list[Evidence]) -> se
     if server_languages & set(inventory.unsupported_languages):
         layers.add("Backend")
     return layers
+
+
+LAYER_GAP = re.compile(r"No (backend|database|frontend) evidence attached")
+
+
+def _summarise_module_gaps(kb: KnowledgeBase, modules) -> None:
+    """One limitation line per gap type, instead of one line per module. The per-module detail stays in each module."""
+    by_layer: dict[str, list[str]] = {"backend": [], "database": [], "frontend": []}
+    blocked = []
+    for module in modules:
+        for limitation in module.limitations:
+            found = LAYER_GAP.search(limitation)
+            if found:
+                by_layer[found.group(1)].append(module.name)
+        if module.status == "Blocked":
+            blocked.append(module.name)
+    for layer, names in by_layer.items():
+        if names:
+            kb.limitations.append(
+                f"{len(names)} module(s) have no {layer} evidence in the code, so their {layer} part is not described: "
+                + ", ".join(names[:12]) + (" and more" if len(names) > 12 else ""))
+    if blocked:
+        kb.limitations.append("Not listed as modules, because no endpoint, screen or table was found for them: "
+                              + ", ".join(blocked))

@@ -28,8 +28,17 @@ def _metric(covered: int, total: int) -> dict:
     return {"covered": covered, "total": total, "percent": _pct(covered, total) if total else None}
 
 
-def _links(tests: list[TestCase], key: str, item_id: str) -> list[TestCase]:
-    return [t for t in tests if item_id in t.links.get(key, [])]
+def _link_index(tests: list[TestCase]):
+    """Tests by the item they link to, built once. Looking up an item is then a dictionary read, not a scan of every test."""
+    index: dict[tuple[str, str], list[TestCase]] = {}
+    for test in tests:
+        for key, ids in test.links.items():
+            for item_id in ids:
+                index.setdefault((key, item_id), []).append(test)
+
+    def linked(key: str, item_id: str) -> list[TestCase]:
+        return index.get((key, item_id), [])
+    return linked
 
 
 MIN_EXPECTED_WORDS = 5        # an expected result shorter than this says too little to check
@@ -39,6 +48,7 @@ MAX_REPEATED_EXPECTED = 3   # the same wording used for more than this many diff
 def validate(kb: KnowledgeBase, tests: list[TestCase], project_root: Path, duplicates_prevented: int) -> list[dict]:
     gaps: list[dict] = []
     statuses: dict[str, Counter] = {}
+    _linked = _link_index(tests)
 
     def record(item_type: str, item_id: str, name: str, module: str, status: str, reason: str, action: str) -> None:
         statuses.setdefault(item_type, Counter())[status] += 1
@@ -51,7 +61,7 @@ def validate(kb: KnowledgeBase, tests: list[TestCase], project_root: Path, dupli
     for mid, rec in kb.module_records.items():
         mname = module_name.get(rec.get("module_id", ""), mid)
         for f in rec.get("features", []):
-            linked = _links(tests, "features", f["feature_id"])
+            linked = _linked("features", f["feature_id"])
             if not linked:
                 status, reason, action = "Not Tested", "No test case maps to this feature.", "Design tests for this feature."
             elif any(t.open_questions for t in linked):
@@ -66,7 +76,7 @@ def validate(kb: KnowledgeBase, tests: list[TestCase], project_root: Path, dupli
             record("Feature", f["feature_id"], f["name"], mname, status, reason, action)
 
         for fld in rec.get("fields", []):
-            linked = _links(tests, "fields", fld["field_id"])
+            linked = _linked("fields", fld["field_id"])
             validation = [t for t in linked if t.test_category in ("Negative", "Boundary", "Injection")]
             if not linked:
                 status, reason, action = "Not Tested", "No test case maps to this field.", "Design validation tests."
@@ -85,7 +95,7 @@ def validate(kb: KnowledgeBase, tests: list[TestCase], project_root: Path, dupli
             record("Field", fld["field_id"], f"{fld['form_name']} / {fld['name']}", mname, status, reason, action)
 
         for api in rec.get("apis", []):
-            linked = _links(tests, "apis", api["api_id"])
+            linked = _linked("apis", api["api_id"])
             categories = {t.test_category for t in linked}
             if not linked:
                 status, reason, action = "Not Tested", "No API test maps to this endpoint.", "Design API tests."
@@ -102,14 +112,14 @@ def validate(kb: KnowledgeBase, tests: list[TestCase], project_root: Path, dupli
             record("API endpoint", api["api_id"], f"{api['method']} {api['path']}", mname, status, reason, action)
 
         for rule in rec.get("rules", []):
-            linked = _links(tests, "rules", rule["rule_id"])
+            linked = _linked("rules", rule["rule_id"])
             status = "Covered" if linked else "Not Tested"
             rule["coverage_status"] = status
             record("Business rule", rule["rule_id"], rule["text"], mname, status,
                    "" if linked else "No test case maps to this rule.", "" if linked else "Design a rule test.")
 
         for wf in rec.get("workflows", []):
-            linked = _links(tests, "workflows", wf["workflow_id"])
+            linked = _linked("workflows", wf["workflow_id"])
             if not wf.get("states"):
                 status, reason, action = "Requires Clarification", "States are not evidenced in source.", \
                     "Confirm the lifecycle states and their permitted transitions."
@@ -121,7 +131,7 @@ def validate(kb: KnowledgeBase, tests: list[TestCase], project_root: Path, dupli
             record("Workflow", wf["workflow_id"], wf["name"], mname, status, reason, action)
 
         for ent in rec.get("entities", []):
-            linked = _links(tests, "entities", ent["entity_id"])
+            linked = _linked("entities", ent["entity_id"])
             has_constraints = bool(ent.get("primary_keys") or ent.get("not_null_columns") or
                                    ent.get("unique_columns") or ent.get("foreign_keys"))
             if not has_constraints:

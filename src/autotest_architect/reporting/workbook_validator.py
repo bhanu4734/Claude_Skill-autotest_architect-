@@ -76,7 +76,8 @@ def validate_workbook(path: Path, kb: KnowledgeBase, manifest: dict[str, Any]) -
             for column in MANDATORY_COLUMNS:
                 if not str(_value(ws.cell(row=row, column=index[column])) or "").strip():
                     issues.append(f"{name} row {row}: {test_id} has empty '{column}'")
-    dup_ids = sorted({i for i in all_ids if all_ids.count(i) > 1})
+    id_counts = Counter(all_ids)  # one pass; counting inside a loop is quadratic on large projects
+    dup_ids = sorted(i for i, n in id_counts.items() if n > 1)
     checks["unique_test_ids"] = not dup_ids
     if dup_ids:
         issues.append(f"Duplicate test case IDs: {', '.join(dup_ids[:20])}")
@@ -126,7 +127,7 @@ def validate_workbook(path: Path, kb: KnowledgeBase, manifest: dict[str, Any]) -
     # ---- module explanations ------------------------------------------------------------------------
     explanations = wb[EXPLAIN]
     if kb.explanations_requested:
-        header = _header_row(explanations, "Module ID")
+        header = _header_row(explanations, "Parent module")  # the detailed table; the summary table is checked separately
         rows = sum(1 for r in range(header + 1, explanations.max_row + 1)
                    if explanations.cell(row=r, column=1).value not in (None, "", NO_TEST_MARKER))
         checks["explanations_complete"] = rows == len(kb.explanations)

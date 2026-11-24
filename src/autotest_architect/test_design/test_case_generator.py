@@ -99,6 +99,16 @@ def generate_test_cases(kb: KnowledgeBase) -> tuple[list[TestCase], int]:
     return tests, prevented
 
 
+CONTROLLER_LIKE = ("Controller", "Service", "Resource", "Handler")
+
+
+def _form_step(form_name: str) -> str:
+    """A form is a page. A controller or service is not: its inputs are request parameters, so the step says so."""
+    if form_name.endswith(CONTROLLER_LIKE):
+        return f"Prepare the request that {form_name} receives."
+    return f"Open the form {form_name}."
+
+
 def _entity_feature(ctx: _Ctx, entity_name: str) -> dict | None:
     return next((f for f in ctx.features if f.get("kind") == "Data entity" and entity_name in f.get("entity_names", [])), None)
 
@@ -145,12 +155,14 @@ def _screen_tests(ctx: _Ctx) -> list[TestCase]:
         source = feature["source_refs"][0] if feature.get("source_refs") else ""
         linked = feature.get("api_ids", [])
         consumer_text = (", ".join(f"{a['method']} {a['path']}" for a in ctx.rec.get("apis", []) if a["api_id"] in linked)
-                         or "no client API calls evidenced for this screen")
+                         or "")
         out.append(_base(ctx, scenario=f"Verify screen {path} loads and shows its data",
                          category="Functional", priority="High", severity="Medium",
                          steps=["Sign in if the screen requires it.", f"Navigate to {path}.",
                                 "Observe the displayed content and any loading state."],
-                         expected=f"Screen {path} renders without errors and displays data from: {consumer_text}.",
+                         expected=(f"Screen {path} renders without errors and shows the data returned by: {consumer_text}."
+                                   if consumer_text else
+                                   f"Screen {path} renders without errors. No data call is found in its source, so only rendering is checked."),
                          source=source, feature=feature, feasibility="Medium",
                          related_api=consumer_text if linked else ""))
         label = nav.get(path)
@@ -199,7 +211,7 @@ def _api_tests(ctx: _Ctx) -> list[TestCase]:
                              steps=["Obtain a valid synthetic session token.",
                                     f"Send {endpoint} with a payload missing a mandatory field or with a wrong data type.",
                                     "Check the status code and whether any record changed."],
-                             expected="Request is rejected with a client error (4xx) and no data is changed.",
+                             expected=f"Request to {endpoint} is rejected with a client error (4xx) and no data is changed.",
                              source=source, feature=feature, related_api=endpoint,
                              test_data="Synthetic payload with one mandatory field omitted.", feasibility="High",
                              links={"features": [feature["feature_id"]] if feature else [], "fields": [],
@@ -230,7 +242,7 @@ def _api_tests(ctx: _Ctx) -> list[TestCase]:
                              category="Authorization", priority="Critical", severity="Critical",
                              steps=[f"Sign in as a synthetic user without role '{role}'.", f"Send {endpoint}.",
                                     "Check the status code."],
-                             expected="Request is rejected with 403 Forbidden and no data is changed.",
+                             expected=f"Request to {endpoint} is rejected with 403 Forbidden for this role and no data is changed.",
                              source=source, feature=feature, related_api=endpoint, feasibility="High",
                              links={"features": [feature["feature_id"]] if feature else [], "fields": [],
                                     "apis": [api["api_id"]], "rules": [], "workflows": [], "entities": [], "integrations": []}))
@@ -299,7 +311,7 @@ def _field_tests(ctx: _Ctx) -> list[TestCase]:
         if from_frontend:  # backend DTO/schema fields share the same concept; their positive case would duplicate the form's
             out.append(_base(ctx, scenario=f"Verify '{label}' accepts a valid value in {f['form_name']}",
                              category="Field validation", priority="Medium", severity="Medium",
-                             steps=[f"Open the form {f['form_name']}.", f"Enter a valid synthetic value in '{label}'.",
+                             steps=[_form_step(f['form_name']), f"Enter a valid synthetic value in '{label}'.",
                                     "Submit the form."],
                              expected=f"Value is accepted; no validation message is shown for '{label}'.",
                              source=source, feature=feature, feasibility="High", links=field_link,
@@ -307,7 +319,7 @@ def _field_tests(ctx: _Ctx) -> list[TestCase]:
         if f.get("required") == "Yes":
             out.append(_base(ctx, scenario=f"Verify mandatory field '{label}' blocks submission when empty",
                              category="Negative", priority="High", severity="Medium",
-                             steps=[f"Open the form {f['form_name']}.", f"Leave '{label}' empty.", "Submit the form."],
+                             steps=[_form_step(f['form_name']), f"Leave '{label}' empty.", "Submit the form."],
                              expected=f"Form is not submitted and a required-field message is shown for '{label}'.",
                              source=source, feature=feature, feasibility="High", links=field_link,
                              test_data="Empty value."))
@@ -321,7 +333,7 @@ def _field_tests(ctx: _Ctx) -> list[TestCase]:
             inj = injection_case()
             out.append(_base(ctx, scenario=f"Verify '{label}' handles script and SQL metacharacters safely",
                              category="Injection", priority="High", severity="High",
-                             steps=[f"Open the form {f['form_name']}.", f"Enter the synthetic payload in '{label}'.",
+                             steps=[_form_step(f['form_name']), f"Enter the synthetic payload in '{label}'.",
                                     "Submit and observe the response and the stored value."],
                              expected=f"The script and SQL text in '{label}' are rejected or stored as plain text; no script runs and no database error is shown.",
                              source=source, feature=feature, feasibility="Medium", links=field_link,
@@ -365,7 +377,7 @@ def _pairwise_tests(ctx: _Ctx) -> list[TestCase]:
                 ctx, scenario=f"Verify form {form_name} combination: {states}",
                 category="Functional" if all_valid else "Negative", priority="Medium",
                 severity="Medium",
-                steps=[f"Open the form {form_name}.", f"Enter the values: {data}.", "Submit the form."],
+                steps=[_form_step(form_name), f"Enter the values: {data}.", "Submit the form."],
                 expected=(f"Form {form_name} is submitted and the record is saved." if all_valid else
                           f"Form {form_name} is not saved. Each invalid field shows its validation message; valid fields keep their values."),
                 source=source, feature=feature, feasibility="High", links=link, test_data=data))
@@ -379,7 +391,7 @@ def _sample_value(f: dict) -> str:
 def _negative_case(ctx, f, label, case, source, feature, link) -> TestCase:
     return _base(ctx, scenario=f"Verify '{label}' rejects {case.label}", category="Negative", priority="Medium",
                  severity="Medium",
-                 steps=[f"Open the form {f['form_name']}.", f"Enter '{case.value}' in '{label}'.", "Submit the form."],
+                 steps=[_form_step(f['form_name']), f"Enter '{case.value}' in '{label}'.", "Submit the form."],
                  expected=f"Value is rejected with a validation message for '{label}'; the form is not submitted.",
                  source=source, feature=feature, feasibility="High", links=link, test_data=case.value)
 
@@ -391,7 +403,7 @@ def _boundary_case(ctx, f, label, case: Case, source, feature, link) -> TestCase
     shown = case.value if len(case.value) <= 60 else f"{case.value[:10]}... ({len(case.value)} characters, synthetic)"
     return _base(ctx, scenario=f"Verify '{label}' boundary: {case.label}", category=category,
                  priority="Medium", severity="Medium",
-                 steps=[f"Open the form {f['form_name']}.", f"Enter {shown} in '{label}'.", "Submit the form."],
+                 steps=[_form_step(f['form_name']), f"Enter {shown} in '{label}'.", "Submit the form."],
                  expected=expected, source=source, feature=feature, feasibility="High", links=link,
                  test_data=shown)
 
@@ -423,7 +435,7 @@ def _entity_tests(ctx: _Ctx) -> list[TestCase]:
             out.append(_db_case(ctx, f"Verify foreign key {table}.{fk['column']} -> {fk['ref_table']}",
                                 table, source,
                                 f"Insert a row into {table} whose {fk['column']} references a missing {fk['ref_table']} row.",
-                                "The insert is rejected by the foreign key constraint.", link))
+                                f"The insert into {table} is rejected: {fk['column']} must match an existing {fk['ref_table']} row.", link))
     return out
 
 
@@ -445,15 +457,18 @@ def _rule_tests(ctx: _Ctx) -> list[TestCase]:
     for rule in ctx.rec.get("rules", []):
         source = rule.get("source_ref", "")
         is_exception = rule.get("kind") == "Exception"
+        text = rule["text"].strip().rstrip(":. ")  # display form: "Email already registered:" -> "Email already registered"
         link = {"features": [], "fields": [], "apis": [], "rules": [rule["rule_id"]], "workflows": [],
                 "entities": [], "integrations": []}
         out.append(_base(ctx, scenario=f"Verify business rule: {rule['text']}",
                          category="Negative" if is_exception else "Functional",
                          priority="High" if is_exception else "Medium", severity="High" if is_exception else "Medium",
-                         steps=["Prepare a synthetic input that violates the rule.", "Submit it through the API or UI.",
+                         steps=[f"Prepare a synthetic input that breaks the rule: {text}",
+                                "Submit it through the API or UI.",
                                 "Check the error and that no change is stored."],
-                         expected=("Input is rejected with the error for this rule; valid input is still accepted."
-                                   if is_exception else "The rule is applied in the implementation; behaviour matches the source."),
+                         expected=(f"Input that breaks the rule ('{text}') is rejected, and no change is stored. "
+                                   "Valid input is still accepted." if is_exception else
+                                   f"Input that meets the rule ('{text}') is accepted; input that breaks it is rejected."),
                          source=source, feature=_feature_for_file(ctx.rec, _file_of(source)), rule=rule["text"],
                          feasibility="High", links=link))
     return out

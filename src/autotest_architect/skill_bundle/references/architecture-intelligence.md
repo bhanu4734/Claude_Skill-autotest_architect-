@@ -1,33 +1,42 @@
 # Architecture intelligence
 
-Sources: `src/autotest_architect/architecture/architecture_engine.py`, `diagram_generator.py`
+Sources: `src/autotest_architect/architecture/architecture_engine.py`, `flows.py`, `diagram_generator.py`
 
 ## Components
 Built from evidence only:
 - **Frontend app**: the detected frontend framework, or "Frontend application" (Inferred) when only screens are seen.
 - **Backend service**: the detected backend framework with "API", or "Backend API" (Inferred).
-- **Database**: each database technology in configuration or manifests (Confirmed), or a database inferred from entities alone (Inferred).
-- **External service**: each external integration with its file reference (Confirmed).
+- **Database**: each database technology in configuration or manifests (Confirmed), or one inferred from entities alone (Inferred).
+- **External service**: each outside host the code calls, with its file reference. Only the request is described.
 - **Infrastructure**: non-database compose services and Dockerfiles (Confirmed).
-- **Module**: one per discovered module, used for the module dependency view.
+- **Module**: one per discovered business area.
+
+## Flows
+One flow per endpoint: page, API call, endpoint, controller method, service method, repository method, table. Each
+step keeps its file and line. A step that cannot be resolved stops the flow there, and the flow says where it stopped
+("Ends at a service", "no calling page was found").
 
 ## Relationships
-- Frontend to backend: Confirmed when client call sites exist; otherwise Inferred and labelled as such.
-- Backend to database: Confirmed when entities are defined; otherwise Inferred (dependency evidence only).
-- Backend to external: Confirmed, with the call site.
+- Frontend to backend: Confirmed when client call sites exist; otherwise Inferred.
+- Backend to database: Confirmed when entities are defined; otherwise Inferred.
 - Module to module: Confirmed from cross-module imports and foreign keys.
 
-## Diagrams produced
+## Pictures produced (`<output>/technical/diagrams/`)
 | File | Content |
 |---|---|
-| `system_architecture.mmd` / `.png` | Components by layer and their relationships |
-| `module_dependencies.mmd` / `.png` | Module dependency graph |
-| `data_flow.mmd` / `.png` | Per module: screens, API endpoints and entities |
-| `api_communication.mmd` | Client call sites to endpoints |
-| `deployment.mmd` | Only when compose or deployment files exist |
+| `system_architecture.png` | Frontend, backend and database as three boxes with real counts (screens, form fields, endpoints, business areas, tables); outside services below when the code calls any |
+| `table_access.png` | A matrix: which business area reads or writes which table. Each cell gives the number of request paths and R, W, R/W, or ? |
+| `module_dependencies.png` | A matrix: which area uses which. Drawn only when at least one area uses another |
+| `data_flow.png` | A shaded table: screens, endpoints and tables per business area |
+| `modules/<Area>.png` | One picture per area: its request paths in columns from page to table |
+| `*.mmd` | Mermaid sources for system architecture, module dependencies, data flow, API communication, and deployment when present |
 
-Mermaid is the maintained source. PNGs are rendered in Python with matplotlib, so no Node tooling is needed.
-Solid arrows are Confirmed; dashed arrows are Inferred or Unverified. Components marked "(inferred)" are labelled in the picture.
+Matrices and tables are used where a graph would cross its own lines. Pictures are rendered in Python with matplotlib.
+
+## Reads and writes
+R and W come from the repository method names in each request path: `save`, `insert`, `update`, `delete` and similar
+are writes; `find`, `get`, `select`, `count` and similar are reads. A method whose name says neither (`process()`) is
+not guessed: the cell shows `?`, or `R?` when reads are mixed with an unclear method.
 
 ## Rules
 Never invent a component, API or connection. If a layer has no evidence it is absent, not guessed.

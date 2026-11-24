@@ -1,31 +1,38 @@
 # Module documentation
 
-Source: `src/autotest_architect/documentation/module_documentation.py`. Generated only when the user answers yes.
+Sources: `src/autotest_architect/documentation/module_documentation.py`, `reporting/plain_language.py`.
+Detailed explanations are generated only when the user answers yes.
 
-Each module and each submodule gets these parts, in this order:
+## Plain-language summary (always)
+Every module gets, in the workbook's Explanations sheet (Section A), the HTML report's Modules tab and the Word document:
+- **Purpose:** built from the module's own endpoints ("Lets users create, read, update, delete fee records through
+  7 endpoint(s)"). A README paragraph is never repeated as a module purpose.
+- **Each endpoint in one sentence:** what it does, the handler, the tables it uses, and who may call it
+  ("Login needed, role ADMIN", "Public: no login is needed", or "Login rule not found in the code").
+- **Called from:** the screens that call the endpoint, or the service file when no screen is found.
 
-1. Module name and Module ID (the ID is stable for a given repository)
-2. Module overview: counts and layers, with the processing status
-3. Business purpose: quoted from documentation that mentions the module, with its file. Otherwise "Not evidenced".
-4. Main functionalities: discovered features
-5. Screens and navigation
-6. Forms and input fields
-7. Field validations: required, length, range and pattern constraints
-8. User actions and operations
-9. Frontend components and files
-10. Backend controllers and services, with endpoints
-11. Related APIs: method, path, authentication, roles, and client call sites
-12. Database entities and relationships: primary and foreign keys
-13. Business rules, with their source lines
-14. Dependencies on other modules
-15. Operational workflows: states and transitions
-16. Permissions and access control
-17. Error handling: exception rules and HTTP error literals in the module's files
-18. Important testing considerations: mandatory fields, unauthenticated endpoints, lifecycle, uniqueness, open questions
-19. Source references
+## Detailed explanation (when requested)
+Each module and each submodule gets these sections, in this order:
 
-Each record also lists its **evidence gaps**: the parts with no repository evidence. A gap is written as
-"Not evidenced in repository", never as an invented description.
+1. Module overview: counts and layers, with the processing status
+2. Business purpose: a documentation line that names this module, with its file. A line that names two or more
+   other modules describes the whole application and is not used. Otherwise "Not evidenced".
+3. Main functionalities
+4. Screens and navigation
+5. Forms and input fields
+6. Field validations
+7. User actions and operations
+8. Frontend components
+9. Backend controllers and services
+10. Related APIs: method, path, authentication, roles, and client call sites
+11. Database entities and relationships
+12. Business rules, with their source lines
+13. Dependencies on other modules
+14. Operational workflows
+15. Permissions and access control
+16. Error handling
+17. Important testing considerations
+18. Source references
 
-When explanations are not requested, the Module Explanations sheet says so for every module. It never implies that
-explanations were completed.
+Each record also lists its **evidence gaps**. A gap is written as "Not evidenced in repository", never as an invented
+description. When explanations are not requested, the Explanations sheet says so.
