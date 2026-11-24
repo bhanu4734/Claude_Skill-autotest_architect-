@@ -67,8 +67,33 @@ IMAGE_SERVICES = {
 }
 
 SECRET_KEY_RE = re.compile(
-    r"""(?i)\b(\w*?(?:password|passwd|pwd|secret(?:[_-]?key)?|client[_-]?secret|api[_-]?key|access[_-]?token|auth[_-]?token|private[_-]?key))"""
-    r"""\s*[:=]\s*(["']?)([^"'\s,;}{]+)""")  # group 2: opening quote (if any), group 3: the value
+    r"""(?i)\b((?:\w[\w.\-]*?)?(?:password|passwd|pwd|secret(?:[_-]?key)?|client[_-]?secret|api[_-]?key|access[_-]?token|auth[_-]?token|private[_-]?key))"""
+    r"""["']?\s*[:=]\s*(["']?)([^"'\s,;}{]+)""")  # "ApiKey": "x" too; group 2: opening quote (if any), group 3: value
+GO_TOKENS = {
+    "github.com/gin-gonic/gin": ("Gin", "Backend"), "github.com/labstack/echo": ("Echo", "Backend"),
+    "github.com/go-chi/chi": ("chi", "Backend"), "github.com/gofiber/fiber": ("Fiber", "Backend"),
+    "github.com/gorilla/mux": ("Gorilla mux", "Backend"), "gorm.io/gorm": ("GORM", "Database access"),
+    "github.com/lib/pq": ("PostgreSQL", "Database"), "github.com/jackc/pgx": ("PostgreSQL", "Database"),
+    "github.com/go-sql-driver/mysql": ("MySQL", "Database"), "go.mongodb.org/mongo-driver": ("MongoDB", "Database"),
+}
+OTHER_TOKENS = {  # manifests of stacks this version does not analyse: named so the report is honest about them
+    "gemfile": {"rails": ("Ruby on Rails", "Backend"), "sinatra": ("Sinatra", "Backend")},
+    "composer.json": {"laravel/framework": ("Laravel", "Backend"), "symfony/": ("Symfony", "Backend")},
+    "cargo.toml": {"actix-web": ("Actix Web", "Backend"), "axum": ("Axum", "Backend"), "rocket": ("Rocket", "Backend")},
+    "pubspec.yaml": {"flutter:": ("Flutter", "Frontend"), "dio:": ("Dio HTTP client", "Frontend"),
+                     "http:": ("Dart http", "Frontend")},
+}
+AUTH_SIGNALS = (  # how people sign in, from libraries and code
+    (r"io\.jsonwebtoken|jjwt|jsonwebtoken|PyJWT|\bimport jwt\b|from jose\b|JwtBearer|System\.IdentityModel\.Tokens\.Jwt|"
+     r"@nestjs/jwt|golang-jwt|jwt-go", "JSON Web Tokens (JWT)"),
+    (r"oauth2Login|spring-boot-starter-oauth2|passport-google|passport-oauth|AddOpenIdConnect|next-auth|authlib", "OAuth 2 / OpenID Connect"),
+    (r"express-session|SessionMiddleware|HttpSession|session\[|flask_login|LoginManager\(", "Server sessions"),
+    (r"httpBasic\(\)|BasicAuthentication|HTTPBasicAuth", "HTTP Basic authentication"),
+    (r"firebase/auth|firebase_auth|FirebaseAuth", "Firebase Authentication"),
+    (r"@supabase/supabase-js|supabase\.auth", "Supabase Auth"),
+    (r"keycloak", "Keycloak"),
+    (r"cognito", "Amazon Cognito"),
+)
 ENV_KEY_RE = re.compile(r"^\s*([A-Z][A-Z0-9_]{2,})\s*=", re.M)
 ENV_CODE_RES = [
     re.compile(r"process\.env\.([A-Z][A-Z0-9_]+)"),
@@ -116,6 +141,7 @@ class ProjectInventory:
     env_variables: dict[str, list[str]] = field(default_factory=dict)   # NAME -> files (no values)
     env_files_skipped: list[str] = field(default_factory=list)          # .env files whose contents were not read
     secret_findings: list[dict] = field(default_factory=list)            # file, line, key, value masked
+    auth_mechanisms: list[str] = field(default_factory=list)            # JWT, sessions, OAuth ... with evidence
     unsupported_languages: dict[str, int] = field(default_factory=dict)
     compose_services: list[dict] = field(default_factory=list)
     limitations: list[str] = field(default_factory=list)
@@ -235,9 +261,11 @@ def scan_repository(config: Config) -> ProjectInventory:
             inv.diagram_candidates.append(rel)
 
         name_lower = path.name.lower()
-        if name_lower in ("package.json", "requirements.txt", "pyproject.toml", "pipfile", "pom.xml",
+        if category == "test":
+            pass  # a manifest inside a test fixture is not this project's stack
+        elif name_lower in ("package.json", "requirements.txt", "pyproject.toml", "pipfile", "pom.xml",
                           "build.gradle", "build.gradle.kts", "go.mod", "gemfile", "composer.json",
-                          "cargo.toml") or name_lower.endswith(".csproj") or (
+                          "cargo.toml", "pubspec.yaml") or name_lower.endswith(".csproj") or (
                 name_lower.startswith("requirements") and name_lower.endswith(".txt")):
             inv.manifest_files.append(rel)
             _parse_manifest(inv, path, name_lower)
@@ -298,12 +326,24 @@ def _parse_manifest(inv: ProjectInventory, path: Path, name_lower: str) -> None:
                 _add_framework(inv, name, layer, f"{path.name} package '{token}'")
                 if layer == "Database":
                     inv.databases.append(name)
-    else:  # pom.xml, build.gradle(.kts), go.mod, gemfile, composer.json, cargo.toml
+    elif name_lower in OTHER_TOKENS or name_lower == "go.mod":
+        tokens = GO_TOKENS if name_lower == "go.mod" else OTHER_TOKENS[name_lower]
+        for token, (name, layer) in tokens.items():
+            # 'flutter:' and 'http:' are dependency keys at the start of a line, never part of a URL
+            found = re.search(rf"(?m)^\s*{re.escape(token)}", text) if token.endswith(":") else token.lower() in text.lower()
+            if found:
+                _add_framework(inv, name, layer, f"{path.name} dependency '{token.rstrip(':')}'")
+                if layer == "Database":
+                    inv.databases.append(name)
+    else:  # pom.xml, build.gradle(.kts)
         for token, (name, layer) in JAVA_TOKENS.items():
             if token in text:
                 _add_framework(inv, name, layer, f"{path.name} dependency '{token}'")
                 if layer == "Database":
                     inv.databases.append(name)
+    for pattern, mechanism in AUTH_SIGNALS:
+        if re.search(pattern, text, re.I) and mechanism not in inv.auth_mechanisms:
+            inv.auth_mechanisms.append(mechanism)
 
 
 def _parse_compose(inv: ProjectInventory, path: Path, rel: str) -> None:
@@ -325,7 +365,36 @@ def _scan_settings_file(inv: ProjectInventory, path: Path, rel: str) -> None:
     if path.name.startswith(".env"):
         for match in ENV_KEY_RE.finditer(text):
             inv.env_variables.setdefault(match.group(1), []).append(rel)
-    _record_secrets(inv, text, rel)
+    if path.suffix.lower() in (".yml", ".yaml"):
+        _record_yaml_secrets(inv, text, rel)
+    else:
+        _record_secrets(inv, text, rel)
+
+
+YAML_KEY = re.compile(r"^(\s*)(?:-\s+)?([\w.\-]+)\s*:\s*(.*?)\s*$")
+
+
+def _record_yaml_secrets(inv: ProjectInventory, text: str, rel: str) -> None:
+    """YAML nests keys by indentation; a secret is reported with its full path (spring.datasource.password), so the
+    team can find it, not only its last word."""
+    stack: list[tuple[int, str]] = []
+    for number, line in enumerate(text.splitlines(), start=1):
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        match = YAML_KEY.match(line)
+        if not match:
+            continue
+        indent, key, value = len(match.group(1)), match.group(2), match.group(3)
+        while stack and stack[-1][0] >= indent:
+            stack.pop()
+        full = ".".join([k for _, k in stack] + [key])
+        if value:
+            value = value.split(" #")[0].strip().strip("'\"")
+            if SECRET_KEY_RE.match(f"{key}: x") and value and value[:1] not in ("$", "{", "%", "<", "&", "*") \
+                    and value.lower() not in ("null", "none", "~", '""', "''"):
+                inv.secret_findings.append({"file": rel, "line": number, "key": full, "value": mask(value)})
+        else:
+            stack.append((indent, key))
 
 
 def _record_secrets(inv: ProjectInventory, text: str, rel: str, literal_only: bool = False) -> None:
@@ -356,6 +425,9 @@ def _scan_source_file(inv: ProjectInventory, path: Path, rel: str) -> None:
             if rel not in inv.env_variables[match.group(1)]:
                 inv.env_variables[match.group(1)].append(rel)
     _record_secrets(inv, text, rel, literal_only=True)
+    for pattern, mechanism in AUTH_SIGNALS:
+        if mechanism not in inv.auth_mechanisms and re.search(pattern, text):
+            inv.auth_mechanisms.append(mechanism)
     import_signals = (
         (r"\bfrom\s+django\b|\bimport\s+django\b", "Django", "Backend"),
         (r"\bfrom\s+flask\b|\bimport\s+flask\b", "Flask", "Backend"),
@@ -385,7 +457,7 @@ def _finalise_limitations(inv: ProjectInventory) -> None:
         listing = ", ".join(f"{lang} ({count} files)" for lang, count in sorted(inv.unsupported_languages.items()))
         inv.limitations.append(f"Languages detected but not analysed by this version: {listing}")
     if not any(f["layer"] == "Frontend" for f in inv.frameworks) and not any(
-            f.language in ("HTML", "Vue", "TypeScript", "JavaScript") and f.category == "source" for f in inv.files):
+            f.language in ("HTML", "Vue", "TypeScript", "JavaScript", "Dart") and f.category == "source" for f in inv.files):
         inv.limitations.append("No frontend framework or UI source detected; screen and form analysis skipped.")
     if not any(f["layer"] == "Backend" for f in inv.frameworks) and not inv.analysable_files:
         inv.limitations.append("No backend framework or analysable source detected.")

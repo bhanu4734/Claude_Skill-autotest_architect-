@@ -12,6 +12,8 @@ The document is written with python-docx and reopened to check that every module
 """
 from __future__ import annotations
 
+import re
+
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -23,7 +25,8 @@ from docx.shared import Inches, Pt, RGBColor
 from autotest_architect import __version__
 from autotest_architect.knowledge_base import KnowledgeBase
 from autotest_architect.logger import get_logger
-from autotest_architect.reporting.plain_language import endpoints_for_module, module_purpose
+from autotest_architect.reporting.html_report import _frameworks
+from autotest_architect.reporting.plain_language import access_summary, area_purpose, clean_rules, endpoints_for_module, used_flows
 
 log = get_logger("word")
 
@@ -107,17 +110,26 @@ def _table(doc: Document, headers: list[str], rows: list[list[Any]]) -> None:
 def _project_description(kb: KnowledgeBase) -> str:
     """The repository's own description of what it does: the first real paragraph of its README, if there is one."""
     root = Path(kb.project.get("root", ""))
-    for doc in kb.project.get("doc_files", []):
-        if not Path(doc).name.lower().startswith("readme"):
-            continue
+    readmes = [d for d in kb.project.get("doc_files", []) if Path(d).name.lower().startswith("readme")]
+    readmes.sort(key=lambda d: (d.count("/"), d))  # the root README describes the application; others describe parts
+    for doc in readmes:
         text = (root / doc).read_text(encoding="utf-8", errors="replace") if (root / doc).exists() else ""
         for block in text.split("\n\n"):
             clean = " ".join(line.strip() for line in block.splitlines()
-                             if line.strip() and not line.strip().startswith(("#", "!", "[", "|", "<", "-", "*", "`")))
-            clean = clean.replace("**", "").replace("__", "")
-            if len(clean.split()) >= 18:
+                             if line.strip() and not line.strip().startswith(("#", "!", "[", "|", "<", "-", "*", "`", ">")))
+            clean = clean.replace("**", "").replace("__", "").strip()
+            if len(clean.split()) >= 8 and not _is_instruction(clean):
                 return clean
     return ""
+
+
+INSTRUCTION_WORDS = re.compile(r"\b(psql|npm|npx|mvn|mvnw|gradle|yarn|pip|docker|kubectl|git clone|cd|install|run the|"
+                               r"execute|following command|using the following)\b", re.I)
+
+
+def _is_instruction(text: str) -> bool:
+    """Setup steps (install, run this command) are not a description of what the application does."""
+    return bool(INSTRUCTION_WORDS.search(text)) or text.rstrip().endswith(":") or "`" in text
 
 
 def _screens(rec: dict) -> list[str]:
@@ -127,12 +139,12 @@ def _screens(rec: dict) -> list[str]:
 
 
 def _rules(rec: dict) -> list[str]:
-    return _unique([(r.get("text", "") or "").strip().rstrip(":. ").strip() for r in rec.get("rules", [])])
+    return clean_rules(rec)
 
 
 def _short_gaps(limitations: list[str]) -> list[str]:
     """Plain names for what is missing, instead of the long evidence messages."""
-    labels = {"backend": "no backend code", "database": "no database access", "frontend": "no screens or forms"}
+    labels = {"backend": "no backend code", "database": "no table of its own", "frontend": "no screens or forms"}
     out = []
     for text in limitations:
         for key, label in labels.items():
@@ -151,7 +163,7 @@ def _first_sentence(text: str) -> str:
 def _purpose(kb: KnowledgeBase, module) -> str:
     """The module's own purpose. A sentence from the repository's documentation is used only when it names this module;
     otherwise the purpose is built from what the module's endpoints do, so a README about the whole app is never repeated."""
-    return module_purpose(module.name, kb.module_records.get(module.key, {}).get("apis", []))
+    return area_purpose(module, kb.module_records.get(module.key, {}), kb.flows, {x.key: x.name for x in kb.modules}, kb.evidence)
 
 
 def _unique(items: list[str]) -> list[str]:
@@ -181,7 +193,7 @@ def _cover(doc: Document, kb: KnowledgeBase) -> None:
 # ----------------------------------------------------------------------------- 1. what it does
 def _what_it_does(doc: Document, kb: KnowledgeBase) -> None:
     doc.add_heading("1. What the application does", level=1)
-    frameworks = ", ".join(f["name"] for f in kb.project.get("frameworks", [])) or "none detected"
+    frameworks = ", ".join(_frameworks(kb.project)) or "none detected"
     description = _project_description(kb)
     if description:
         doc.add_paragraph(description)
@@ -195,8 +207,8 @@ def _what_it_does(doc: Document, kb: KnowledgeBase) -> None:
     mechanisms = _unique(sorted({m for rec in kb.module_records.values() for m in rec.get("auth_mechanisms", [])}))
     _label(doc, "Who uses it:", ", ".join(roles) if roles else "no roles were found in the code.")
     _label(doc, "How people sign in:", ", ".join(mechanisms) if mechanisms else "no sign-in mechanism was found in the code.")
-    tables = _unique(sorted({e.get("table") or e.get("name", "") for rec in kb.module_records.values()
-                             for e in rec.get("entities", [])}))
+    tables = sorted({c["name"] for c in kb.catalogue if c["type"] == "Table"}) or _unique(sorted(
+        {(e.get("table") or e.get("name", "")).lower() for rec in kb.module_records.values() for e in rec.get("entities", [])}))
     _label(doc, "Data stored:", f"{len(tables)} database table(s): " + (", ".join(tables) if tables else "none found") + ".")
 
     doc.add_heading("The business areas at a glance", level=2)
@@ -258,8 +270,11 @@ def _modules(doc: Document, kb: KnowledgeBase) -> None:
         _label(doc, "Screens:", ", ".join(screens) if screens else "none found.")
         tables = _unique(sorted({t for f in flows for t in f["tables"]}))
         _label(doc, "Data it uses:", ", ".join(tables) if tables else "no table access found.")
-        roles = _unique(sorted({r for a in rec.get("apis", []) for r in a.get("roles", [])}))
-        _label(doc, "Who may use it:", ", ".join(roles) if roles else "no role rule found in the code.")
+        used = used_flows(m, kb.flows, {x.key: x.name for x in kb.modules}, kb.evidence)
+        if used:
+            _label(doc, "Requests its screens send:", "; ".join(f"{f['title']} ({f['module_name']})" for f in used[:8])
+                   + (f" and {len(used) - 8} more" if len(used) > 8 else "") + ".")
+        _label(doc, "Who may use it:", access_summary(rec.get("apis", [])))
 
         rules = _rules(rec)
         if rules:

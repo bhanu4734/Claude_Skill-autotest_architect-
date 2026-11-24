@@ -25,11 +25,17 @@ FRONTEND_LANGUAGES = frozenset({"HTML", "Vue", "TypeScript", "JavaScript"})
 
 ROUTING_HINT = re.compile(r"\b(Route|routes|router|RouterModule|createBrowserRouter|createRouter|useRoutes)\b")
 ROUTE_PATH_RE = re.compile(r"""\bpath\s*[:=]\s*\{?\s*["'`]([^"'`\s]{0,160})["'`]""")
+ROUTE_WRAPPER = re.compile(r"(?:Route|Guard|Layout|Provider|Boundary|Suspense|Wrapper)$|^(?:Require|Protected|Private|Authenticated|WithAuth)\w*")
 # component: lazy import (group 1 = module path), JSX element (group 2) or a bare identifier (group 3)
 COMPONENT_RE = re.compile(
     r"""(?:component|element)\s*[:=]\s*\{?\s*(?:\(\)\s*=>\s*import\(\s*['"`]([^'"`]+)['"`]|<\s*([A-Z]\w*)|([A-Z]\w*))""")
 NAV_RE = re.compile(r"""<a\b[^>]*?\bhref\s*=\s*["'](/[^"'#?\s]*)["'][^>]*>(.*?)</a>""", re.S | re.I)
-ROUTER_LINK_RE = re.compile(r"""(?:routerLink|:to|to)\s*=\s*["'](/?[^"'\s]+)["'][^>]*>(.*?)</""", re.S)
+ROUTER_LINK_RE = re.compile(r"""(?:\brouterLink|:to|(?<![\w-])to)\s*=\s*["'](/?[^"'\s]+)["'][^>]*>(.*?)</""", re.S)
+# a route guard wraps the page: <PrivateRoute>, <RequireAuth>, <StaffRoute>; Public/Guest guards mean no sign-in
+GUARD_NAME = re.compile(r"(Private|Protected|Require|Auth|Guard|Staff|Admin|Customer|Role|Secure|Public|Guest|Anonymous)",
+                        re.I)
+# markup that only a screen has: closing tags, or tags with attributes (TypeScript generics such as Promise<void> are not)
+UI_MARKUP = re.compile(r"</[A-Za-z][\w.:-]*>|<[A-Za-z][\w.:-]*\s+[@:\w.-]+=|<[A-Z]\w*\s*/>|\btemplate\s*:\s*[`'\"]")
 FORM_RE = re.compile(r"<form\b([^>]*)>", re.I)
 FIELD_TAG_RE = re.compile(
     r"<(input|select|textarea|TextField|TextArea|Select|Input|InputNumber|InputText|DatePicker|Autocomplete|"
@@ -40,10 +46,17 @@ ATTR_RE = re.compile(r"""([:@#\[\]\w\-\.\(\)]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|
 BUTTON_RE = re.compile(r"<(button|Button|v-btn|el-button|mat-button|mat-raised-button|b-button)\b([^>]*)>(.*?)</\1>", re.S | re.I)
 SUBMIT_INPUT_RE = re.compile(r"""<input\b[^>]*type\s*=\s*["']submit["'][^>]*>""", re.I)
 API_CALL_RES = [
-    re.compile(r"""\bfetch\(\s*[`'"]([^`'"]+)[`'"](?:\s*,\s*\{[^}]*?method\s*:\s*['"`](\w+)['"`])?""", re.S),
-    re.compile(r"""\baxios\.(get|post|put|patch|delete)\(\s*[`'"]([^`'"]+)[`'"]"""),
-    re.compile(r"""\b(?:this\.)?(?:http|client|api)\.(get|post|put|patch|delete)(?:<[^>]*>)?\(\s*[`'"]([^`'"]+)[`'"]"""),
+    # fetch('/x'), fetch(`${BASE}/x`), fetch(API_URL + '/x', { method: 'POST' })
+    re.compile(r"""\bfetch\(\s*(?:[\w.]+\s*\+\s*)?[`'"]([^`'"]+)[`'"](?:[^{)]*,\s*\{[^}]*?method\s*:\s*['"`](\w+)['"`])?""", re.S),
+    re.compile(r"""\baxios\.(get|post|put|patch|delete)\(\s*(?:[\w.]+\s*\+\s*)?[`'"]([^`'"]+)[`'"]"""),
+    # any client object: api, http, client, apiClient, axiosInstance, request, $http, this.httpClient
+    re.compile(r"""(?<![\w$])(?:this\.)?(\$?\w*(?:[Hh]ttp|[Cc]lient|[Aa]pi|API|[Aa]xios|[Rr]equest|[Ii]nstance|[Ss]ervice)\w*)"""
+               r"""\.(get|post|put|patch|delete)(?:<[^>()]*>)?\(\s*(?:[\w.]+\s*\+\s*)?[`'"]([^`'"]+)[`'"]"""),
+    # axios({ method: 'post', url: '/x' }) and axios.request({ url: '/x', method: 'post' })
+    re.compile(r"""\baxios(?:\.request)?\(\s*\{([^{}]*)\}"""),
 ]
+NOT_CLIENTS = re.compile(r"^(?:\w*router\w*|app|server|express|fastify|routes?|map|params|searchParams|headers|cache|"
+                         r"localStorage|sessionStorage|formData|form|res)$", re.I)
 IMPORT_RE = re.compile(r"""(?:from\s+|import\s*\(\s*|require\(\s*)['"](\.{1,2}/[^'"]+)['"]""")
 ROLE_RES = [
     re.compile(r"""hasRole\(\s*['"](\w+)['"]"""),
@@ -133,15 +146,31 @@ def _scan_routes(rel: str, text: str, out: list[Evidence]) -> None:
         window_end = matches[index + 1].start() if index + 1 < len(matches) else min(len(text), match.end() + 260)
         window = text[match.end():min(window_end, match.end() + 260)]
         component = ""
+        guards: list[str] = []
         comp = COMPONENT_RE.search(window)
         if comp:
             if comp.group(1):  # ./views/InvoiceList.vue -> InvoiceList
                 component = Path(comp.group(1)).stem
             else:
                 component = comp.group(2) or comp.group(3) or ""
+                # element={<PublicRoute><Login /></PublicRoute>}: the guard wraps the page; the page is inside it
+                position = comp.end()
+                while comp.group(2) and ROUTE_WRAPPER.search(component):
+                    inner = re.compile(r"<\s*([A-Z]\w*)").search(window, position)
+                    if not inner or "}" in window[position:inner.start()]:
+                        break
+                    if GUARD_NAME.search(component) and not re.search(r"Layout|Provider|Boundary|Suspense", component):
+                        guards.append(component)
+                    component, position = inner.group(1), inner.end()
+        # Angular and Vue declare guards next to the route: canActivate: [AuthGuard], meta: { requiresAuth: true }
+        declared = re.search(r"canActivate\s*:\s*\[\s*(\w+)|beforeEnter\s*:\s*(\w+)|meta\s*:\s*\{[^}]*requiresAuth\s*:\s*true",
+                             window[:200])
+        if declared:
+            guards.append(declared.group(1) or declared.group(2) or "requiresAuth")
         chain = chain_from_path(path) or chain_from_file(rel)
         out.append(Evidence("route", rel, line_at(text, match.start()), chain,
-                            {"path": path if path.startswith("/") else "/" + path, "component": component}))
+                            {"path": path if path.startswith("/") else "/" + path, "component": component,
+                             "guard": guards[0] if guards else ""}))
 
 
 def _scan_navigation(rel: str, text: str, out: list[Evidence]) -> None:
@@ -247,13 +276,28 @@ def _scan_buttons(rel: str, text: str, out: list[Evidence]) -> None:
 def _scan_api_calls(rel: str, text: str, out: list[Evidence]) -> None:
     for index, regex in enumerate(API_CALL_RES):
         for match in regex.finditer(text):
+            receiver = ""
             if index == 0:
                 raw = match.group(1)
                 method = (match.group(2) or "GET").upper()
-            else:
+            elif index == 1:
                 method = match.group(1).upper()
                 raw = match.group(2)
-            cleaned = strip_placeholders(raw)
+            elif index == 2:
+                receiver = match.group(1)
+                if NOT_CLIENTS.match(receiver.lstrip("$")):
+                    continue  # router.get('/x', handler) is a server route; map.get('x') is not a call
+                method = match.group(2).upper()
+                raw = match.group(3)
+            else:
+                url = re.search(r"\burl\s*:\s*(?:[\w.]+\s*\+\s*)?[`'\"]([^`'\"]+)[`'\"]", match.group(1))
+                verb = re.search(r"\bmethod\s*:\s*[`'\"](\w+)[`'\"]", match.group(1))
+                if not url:
+                    continue
+                raw, method = url.group(1), (verb.group(1) if verb else "GET").upper()
+            # `/products/${id}` keeps the id as a parameter, so it matches GET /products/{id} and not GET /products;
+            # a leading `${API_BASE}` is the base address and is removed
+            cleaned = strip_placeholders(re.sub(r"(?<=/)\$\{[^}]*\}", "{param}", raw))
             if "://" in cleaned:
                 cleaned = urlparse(cleaned).path
             if not cleaned or "/" not in cleaned or FRONTEND_IGNORE_PATH.search(cleaned):
@@ -261,17 +305,40 @@ def _scan_api_calls(rel: str, text: str, out: list[Evidence]) -> None:
             path = cleaned[cleaned.index("/"):].split("?")[0]
             if path.startswith("/assets") or len(path) > 200:
                 continue
-            client = "fetch" if index == 0 else ("axios" if index == 1 else "http client")
-            receiver = match.group(0).replace("this.", "").split(".")[0] if index == 2 else ""
+            if method not in ("GET", "POST", "PUT", "PATCH", "DELETE"):
+                continue
+            client = "fetch" if index == 0 else ("http client" if index == 2 else "axios")
             exports = EXPORT_NAME.findall(text[:match.start()])
             out.append(Evidence("api_call", rel, line_at(text, match.start()), chain_from_path(path),
                                 {"method": method, "path": path, "client": client, "receiver": receiver,
-                                 "owner": exports[-1] if exports else ""}))  # the exported service object
+                                 "owner": exports[-1] if exports else "",  # the exported service object
+                                 "member": _wrapping_member(text, match.start()),
+                                 # inside an interceptor: sent by the client itself (token refresh), not by a page
+                                 "automatic": bool(re.search(r"interceptors\.(?:request|response)\.use",
+                                                             text[max(0, match.start() - 1500):match.start()]))
+                                 and not _wrapping_member(text, match.start())}))
+
+
+MEMBER_ARROW = re.compile(r"(\w+)\s*[:=]\s*(?:async\s*)?(?:\([^)]*\)|\w+)\s*=>")
+MEMBER_FUNCTION = re.compile(r"(?:async\s+)?(?:function\s+)?(\w+)\s*\([^)]*\)\s*\{")
+NOT_MEMBERS = frozenset({"if", "for", "while", "switch", "catch", "function", "return", "then"})
+
+
+def _wrapping_member(text: str, pos: int) -> str:
+    """The function or property that holds a client call, on the same or the previous line:
+    `login: (data) => api.post('/auth/login', data)` gives "login". Empty when it cannot be told."""
+    start = text.rfind("\n", 0, pos)
+    before = text.rfind("\n", 0, max(start, 0))
+    for prefix in (text[start + 1:pos], text[before + 1:pos]):
+        for regex in (MEMBER_ARROW, MEMBER_FUNCTION):
+            names = [m for m in regex.findall(prefix) if m not in NOT_MEMBERS]
+            if names:
+                return names[-1]
+    return ""
 
 
 AXIOS_CREATE = re.compile(r"axios\.create\(\s*\{[^}]*?baseURL\s*:\s*([^,}\n]+)", re.S)
 STRING_CONSTANT = re.compile(r"(?:const|let|var)\s+(\w+)\s*=\s*['\"`]([^'\"`]*)['\"`]")
-CLIENT_NAMES = frozenset({"api", "client", "http"})
 
 
 def _instance_base(text: str) -> str | None:
@@ -293,17 +360,18 @@ def _apply_base_urls(evidence: list[Evidence], bases: dict[str, str]) -> None:
         if item.kind == "import":
             imports_by_file.setdefault(item.file, []).append(item.data["target"])
     for item in evidence:
-        if item.kind != "api_call" or item.data.get("receiver") not in CLIENT_NAMES or not item.data["path"].startswith("/"):
+        if item.kind != "api_call" or not item.data.get("receiver") or not item.data["path"].startswith("/"):
+            continue  # fetch() and axios.get() do not use an instance's base URL
+        instance_file = item.file if item.file in bases else next(
+            (f for target in imports_by_file.get(item.file, []) for f in bases if import_resolves_to(target, f)), None)
+        if instance_file is None:
             continue
-        for target in imports_by_file.get(item.file, []):
-            instance_file = next((f for f in bases if import_resolves_to(target, f)), None)
-            if instance_file:
-                base = bases[instance_file].rstrip("/")
-                if base and not item.data["path"].startswith(base + "/"):
-                    item.data["path"] = base + item.data["path"]
-                    item.data["base_url"] = base
-                    item.chain = chain_from_path(item.data["path"])
-                break
+        raw = bases[instance_file]
+        base = (urlparse(raw).path if "://" in raw else raw).rstrip("/")  # http://localhost:8080/api -> /api
+        if base and base.startswith("/") and not item.data["path"].startswith(base + "/"):
+            item.data["path"] = base + item.data["path"]
+            item.data["base_url"] = base
+            item.chain = chain_from_path(item.data["path"])
 
 
 EXPORT_NAME = re.compile(r"export\s+(?:default\s+)?(?:async\s+)?(?:const|let|var|function|class)\s+(\w+)")
@@ -375,11 +443,15 @@ def _scan_components(rel: str, text: str, project_key: str, evidence: list[Evide
             "name": name, "reason": f"UI component receiving props {', '.join(props)}", "props": props}))
 
 
-def _anchor_page(project_key: str, rel: str, items: list[Evidence], evidence: list[Evidence]) -> None:
+def _anchor_page(project_key: str, rel: str, items: list[Evidence], evidence: list[Evidence], text: str = "") -> None:
     """A file with user-facing evidence (form fields, actions or API calls) is a page. It anchors a module even when no
-    route is declared, so a frontend without a router (plain HTML, a single component tree) still gets modules and tests."""
+    route is declared, so a frontend without a router (plain HTML, a single component tree) still gets modules and tests.
+    A file with API calls but no screen markup (services/api.js) is the client the pages use, not a page."""
     own = [e for e in items if e.file == rel]
     if not any(e.kind in PAGE_KINDS for e in own):
+        return
+    has_markup = rel.endswith((".html", ".htm", ".vue")) or bool(UI_MARKUP.search(text)) if text else True
+    if not has_markup and not any(e.kind == "field" for e in own):
         return
     page_chain = chain_from_file(rel) or next((e.chain for e in own if e.kind in PAGE_KINDS and e.chain), None) or [project_key]
     if not any(e.kind == "route" for e in own):
@@ -436,7 +508,7 @@ def scan_frontend(root: Path, inventory: ProjectInventory, max_bytes: int,
         except Exception as exc:  # one unusual file must not stop the analysis of the rest of the project
             log.exception("Frontend analysis failed for %s", source.rel)
             limitations.append(f"Could not analyse {source.rel} ({type(exc).__name__}: {exc}); its evidence is missing.")
-        _anchor_page(project_key, source.rel, evidence[before:], evidence)
+        _anchor_page(project_key, source.rel, evidence[before:], evidence, text)
         if len(evidence) > before:
             log.debug("%s: %d frontend evidence items", source.rel, len(evidence) - before)
     _apply_base_urls(evidence, bases)

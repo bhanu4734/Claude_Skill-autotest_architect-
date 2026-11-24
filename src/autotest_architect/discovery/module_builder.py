@@ -10,7 +10,7 @@ from __future__ import annotations
 import re
 from dataclasses import asdict, dataclass, field
 
-from autotest_architect.discovery.common import Evidence, chain_from_name
+from autotest_architect.discovery.common import Evidence, table_key
 from autotest_architect.discovery.module_mapper import display_name
 from autotest_architect.models.api import ApiEndpoint
 from autotest_architect.models.database_entity import DatabaseEntity
@@ -26,6 +26,25 @@ ENDPOINT_PATH_PARAM = re.compile(r"\{[^}]*\}|:\w+|<[^>]*>|\[[^\]]*\]")
 
 def normalise_path(path: str) -> str:
     return ENDPOINT_PATH_PARAM.sub("{}", path).rstrip("/") or "/"
+
+
+API_PREFIX_SEGMENT = re.compile(r"^(api|apis|rest|v\d+(?:\.\d+)?)$", re.I)
+
+
+def route_key(path: str) -> str:
+    """The part of a path that names the resource, for matching a client call to an endpoint. A leading /api, /rest
+    or version segment is a base address that one side may include and the other not (axios baseURL '/api',
+    Spring server.servlet.context-path=/api), so it is ignored: /api/v1/orders/{id} and /orders/{x} match."""
+    segments = [s for s in normalise_path(path).split("/") if s]
+    while len(segments) > 1 and API_PREFIX_SEGMENT.match(segments[0]):
+        segments.pop(0)
+    return "/" + "/".join(segments)
+
+
+def endpoint_lookup(endpoints: dict[tuple[str, str], str], method: str, path: str) -> str | None:
+    """The endpoint a client call reaches: same method and route, or an endpoint that accepts any method."""
+    key = route_key(path)
+    return endpoints.get((method, key)) or endpoints.get(("ANY", key))
 
 
 def _title(text: str) -> str:
@@ -76,7 +95,10 @@ class IdAllocator:
 
 
 def build_module(module: Module, items: list[Evidence], api_calls: list[Evidence],
-                 project_layers: set[str], parse_limitations: list[str]) -> ModuleRecords:
+                 project_layers: set[str], parse_limitations: list[str],
+                 all_endpoints: dict[tuple[str, str], str] | None = None) -> ModuleRecords:
+    """all_endpoints: every endpoint of the repository by (method, route key). A call that reaches any of them is a
+    call inside this repository, not a call to an outside API, even when another module owns the endpoint."""
     ids = IdAllocator()
     rec = ModuleRecords(module_id=module.module_id, module_key=module.key)
     rec.files = sorted({i.file for i in items})
@@ -87,10 +109,10 @@ def build_module(module: Module, items: list[Evidence], api_calls: list[Evidence
         by_kind.setdefault(item.kind, []).append(item)
 
     def sub_of(item: Evidence) -> str:
-        return _title(item.submodule_key) if item.submodule_key else _title(module.key)
+        return _title(item.submodule_key) if item.submodule_key else module.name
 
     # ---- endpoints -> APIs and API-operation features
-    endpoint_ev = _unique(by_kind.get("endpoint", []), lambda e: (e.data["method"], normalise_path(e.data["path"])))
+    endpoint_ev = _unique(by_kind.get("endpoint", []), lambda e: (e.data["method"], route_key(e.data["path"])))
     api_by_norm: dict[tuple[str, str], str] = {}
     for item in endpoint_ev:
         method, path = item.data["method"], item.data["path"]
@@ -100,10 +122,12 @@ def build_module(module: Module, items: list[Evidence], api_calls: list[Evidence
             submodule=sub_of(item), method=method, path=path, handler=item.data.get("handler", ""),
             framework=item.data.get("framework", ""), auth_required=auth,
             roles=item.data.get("roles", []), source_ref=f"{item.file}:{item.line}",
+            auth_source=item.data.get("auth_source", ""), status_code=item.data.get("status_code"),
+            denied=bool(item.data.get("denied")),
             crud_op=item.data.get("crud_op", ""), confidence=item.confidence,
         )
         rec.apis.append(api)
-        api_by_norm[(method, normalise_path(path))] = api.api_id
+        api_by_norm[(method, route_key(path))] = api.api_id
         feature_ops = [api.crud_op] if api.crud_op else []
         rec.features.append(Feature(
             feature_id=ids.next("FEA", module.code), module_id=module.module_id, module_key=module.key,
@@ -122,13 +146,13 @@ def build_module(module: Module, items: list[Evidence], api_calls: list[Evidence
         {"method": c.data["method"], "path": c.data["path"], "owner": c.data.get("owner", ""),
          "source_ref": f"{c.file}:{c.line}"}
         for c in api_calls
-        if c.module_key == module.key and (c.data["method"], normalise_path(c.data["path"])) not in api_by_norm
+        if c.module_key == module.key and not endpoint_lookup(api_by_norm, c.data["method"], c.data["path"])
+        and not (all_endpoints and endpoint_lookup(all_endpoints, c.data["method"], c.data["path"]))
     ]
 
     # consumers: frontend calls that match an endpoint of this module
     for call in api_calls:
-        key = (call.data["method"], normalise_path(call.data["path"]))
-        api_id = api_by_norm.get(key)
+        api_id = endpoint_lookup(api_by_norm, call.data["method"], call.data["path"])
         if api_id:
             for api in rec.apis:
                 if api.api_id == api_id and call.file not in api.consumers:
@@ -141,9 +165,11 @@ def build_module(module: Module, items: list[Evidence], api_calls: list[Evidence
         if op:
             actions_by_file.setdefault(action.file, set()).add(op)
     seen_paths: set[str] = set()
-    for item in by_kind.get("route", []) + by_kind.get("page", []):
+    # a route declared in the router and repeated in a menu list is one screen: the declaration with a component wins
+    routes = sorted(by_kind.get("route", []), key=lambda r: (not r.data.get("component"), r.file, r.line))
+    for item in routes + by_kind.get("page", []):
         path = item.data.get("path") or item.data.get("name") or item.file
-        key = f"{item.file}|{path}"
+        key = path if item.kind == "route" else f"{item.file}|{path}"
         if key in seen_paths:
             continue
         seen_paths.add(key)
@@ -151,7 +177,7 @@ def build_module(module: Module, items: list[Evidence], api_calls: list[Evidence
         linked_apis = []
         for call in api_calls:
             if call.file == item.file:
-                api_id = api_by_norm.get((call.data["method"], normalise_path(call.data["path"])))
+                api_id = endpoint_lookup(api_by_norm, call.data["method"], call.data["path"])
                 if api_id and api_id not in linked_apis:
                     linked_apis.append(api_id)
         if item.kind == "page":
@@ -159,13 +185,16 @@ def build_module(module: Module, items: list[Evidence], api_calls: list[Evidence
         else:
             description = f"Route '{path}'" + (f" rendering component '{item.data['component']}'"
                                                if item.data.get("component") else "") + "."
+        is_component = item.kind == "page" and bool(item.data.get("props"))  # a reusable piece, not a screen
         rec.features.append(Feature(
             feature_id=ids.next("FEA", module.code), module_id=module.module_id, module_key=module.key,
-            submodule=sub_of(item), name=f"{_title(item.submodule_key or module.key)} screen {path}",
-            kind="Screen", description=description,
+            submodule=sub_of(item),
+            name=f"{_title(item.submodule_key) if item.submodule_key else module.name} "
+                 f"{'component' if is_component else 'screen'} {path}",
+            kind="Component" if is_component else "Screen", description=description,
             source_refs=[f"{item.file}:{item.line}"], operations=ops, api_ids=linked_apis,
             confidence=item.confidence, component=item.data.get("component", ""),
-            props=list(item.data.get("props", [])),
+            props=list(item.data.get("props", [])), guard=item.data.get("guard", ""),
         ))
     for item in by_kind.get("nav", []):
         rec.screens_nav.append({"label": item.data["label"], "path": item.data["path"], "source": f"{item.file}:{item.line}"})
@@ -189,14 +218,13 @@ def build_module(module: Module, items: list[Evidence], api_calls: list[Evidence
         ))
 
     # ---- database entities (each entity is also a data feature, so its constraint tests trace to one).
-    # An ORM class and the SQL table it maps to are one entity: keep the richer description.
-    best_by_key: dict[str, Evidence] = {}
+    # An ORM class and the SQL table it maps to are one entity: their constraints are merged. Two different tables
+    # that share leading words (purchase_orders, purchase_order_items) stay two entities.
+    by_table: dict[str, list[Evidence]] = {}
     for item in by_kind.get("entity", []):
-        key = "-".join(chain_from_name(item.data["name"])) or item.data["name"].lower()
-        current = best_by_key.get(key)
-        if current is None or len(item.data.get("columns", [])) > len(current.data.get("columns", [])):
-            best_by_key[key] = item
-    for item in sorted(best_by_key.values(), key=lambda e: e.data["name"]):
+        by_table.setdefault(table_key(item.data.get("table") or item.data["name"]), []).append(item)
+    merged = [_merge_entities(group) for group in by_table.values()]
+    for item in sorted(merged, key=lambda e: e.data["name"]):
         d = item.data
         entity = DatabaseEntity(
             entity_id=ids.next("DBE", module.code), module_id=module.module_id, module_key=module.key,
@@ -242,13 +270,13 @@ def build_module(module: Module, items: list[Evidence], api_calls: list[Evidence
     if transitions and not rec.workflows:
         rec.workflows.append(Workflow(
             workflow_id=ids.next("WF", module.code), module_id=module.module_id, module_key=module.key,
-            name=f"{_title(module.key)} lifecycle (from transition endpoints)", states=[],
+            name=f"{module.name} lifecycle (from transition endpoints)", states=[],
             transitions=transition_texts, source_refs=[f"{transitions[0].file}:{transitions[0].line}"],
             confidence="Inferred"))
     for w in rec.workflows:
         rec.features.append(Feature(
             feature_id=ids.next("FEA", module.code), module_id=module.module_id, module_key=module.key,
-            submodule=_title(module.key), name=f"Workflow: {w.name}", kind="Workflow",
+            submodule=module.name, name=f"Workflow: {w.name}", kind="Workflow",
             description=f"States: {', '.join(w.states) or 'not evidenced'}. Transitions: {len(w.transitions)}.",
             source_refs=w.source_refs, operations=[], confidence=w.confidence,
         ))
@@ -290,6 +318,35 @@ def build_module(module: Module, items: list[Evidence], api_calls: list[Evidence
             confidence="Confirmed",
         ))
     return rec
+
+
+def _merge_entities(group: list[Evidence]) -> Evidence:
+    """One table described in several places (the JPA class and CREATE TABLE): the description with the most columns
+    is kept, and the constraints found anywhere are added to it, so no NOT NULL, UNIQUE or foreign key is lost."""
+    group = sorted(group, key=lambda e: -len(e.data.get("columns", [])))
+    best = group[0]
+    if len(group) == 1:
+        return best
+    data = dict(best.data)
+    for other in group[1:]:
+        for key in ("primary_keys", "unique_columns", "not_null_columns"):
+            data[key] = sorted(set(data.get(key, []) or []) | set(other.data.get(key, []) or []))
+        known = {(fk.get("column"), table_key(fk.get("ref_table", ""))) for fk in data.get("foreign_keys", []) or []}
+        data["foreign_keys"] = list(data.get("foreign_keys", []) or []) + [
+            fk for fk in other.data.get("foreign_keys", []) or []
+            if (fk.get("column"), table_key(fk.get("ref_table", ""))) not in known]
+    # the SQL name is the real table name when the class did not say (CREATE TABLE categories vs class Category);
+    # the class name is the name a developer uses for it (PurchaseRequest, not purchase_requests)
+    sql = next((e for e in group if e.data.get("technology") == "SQL DDL"), None)
+    if sql is not None:
+        data["table"] = sql.data.get("table") or data.get("table")
+    model = next((e for e in group if e.data.get("technology") != "SQL DDL"), None)
+    if model is not None:
+        data["name"] = model.data["name"]
+        data["technology"] = model.data.get("technology", data.get("technology"))
+    merged = Evidence(best.kind, best.file, best.line, best.chain, data, best.confidence)
+    merged.module_key, merged.submodule_key = best.module_key, best.submodule_key
+    return merged
 
 
 def _unique(items: list[Evidence], key) -> list[Evidence]:

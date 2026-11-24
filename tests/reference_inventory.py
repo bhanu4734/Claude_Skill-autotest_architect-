@@ -26,7 +26,7 @@ REFERENCE = {
                    ("EmployeeCreate", "salary"), ("EmployeeCreate", "department_id"), ("EmployeeCreate", "nickname")},
         "workflow_states": {"PENDING", "APPROVED", "REJECTED"},
         "rules": {"Salary cannot be negative", "Employee not found"},
-        "secrets": {"secret_key"},
+        "secrets": {"auth.secret_key"},  # the full YAML path of the key
     },
     "fullstack_express_react": {
         "modules": {"invoice", "customer"},

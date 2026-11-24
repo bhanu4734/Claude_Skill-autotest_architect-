@@ -19,17 +19,24 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from collections import Counter
+
 from openpyxl import Workbook
+from openpyxl.chart import BarChart, Reference
+from openpyxl.styles import Alignment, Font, PatternFill
 
 from autotest_architect import __version__
 from autotest_architect.architecture.architecture_engine import module_relations
+from autotest_architect.architecture.diagram_generator import count_screens, table_access
+from autotest_architect.reporting.plain_language import access_rule
 from autotest_architect.documentation.module_documentation import SECTIONS
 from autotest_architect.knowledge_base import KnowledgeBase
 from autotest_architect.logger import get_logger
 from autotest_architect.models.test_case import TEST_CASE_COLUMNS
 from autotest_architect.reporting.diagram_embedder import embed_image
 from autotest_architect.reporting.worksheet_builder import (
-    autosize, internal_link, section, status_formatting, table, title_block, write_table,
+    BANNER_COLUMNS, autosize, data_bars, internal_link, note, page_setup, section, status_formatting, table,
+    title_block, write_table,
 )
 
 log = get_logger("excel")
@@ -71,10 +78,15 @@ def build_workbook(kb: KnowledgeBase, output_path: Path, project_root: Path) -> 
     _discovery_log(sheets[LOG], kb)
     _summary(sheets[SUMMARY], kb)
 
+    tab_colours = {SUMMARY: "0F172A", MODULES: "3B82F6", FLOWS: "6366F1", COMPONENTS: "64748B", TESTS: "16A34A",
+                   GAPS: "D97706", EXPLAIN: "0EA5E9", LOG: "94A3B8"}
     for ws in wb.worksheets:
         ws.sheet_view.zoomScale = 90
+        ws.sheet_properties.tabColor = tab_colours.get(ws.title, "64748B")
+        page_setup(ws)
         if ws.title not in WIDE_SHEETS:
             autosize(ws)
+    wb.active = 0
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
     wb.save(output_path)
@@ -84,57 +96,111 @@ def build_workbook(kb: KnowledgeBase, output_path: Path, project_root: Path) -> 
 
 
 def module_name_of(kb: KnowledgeBase, key: str) -> str:
-    return next((m.name for m in kb.modules if m.key == key), key)
+    """The business area's name. A key that is not a business area (a configuration class such as SwaggerConfig)
+    is shown as shared code, not as an internal word."""
+    return next((m.name for m in kb.modules if m.key == key), "Shared code" if key else "")
 
 
 # ----------------------------------------------------------------------------- 1 Summary
+METRIC_LABELS = {
+    "module_discovery": "Modules analysed", "module_completed": "Modules fully analysed",
+    "feature_mapping": "Features with tests", "field_validation": "Fields with validation tests",
+    "api_coverage": "Endpoints with tests", "business_rule_coverage": "Business rules with tests",
+    "workflow_coverage": "Workflows with tests", "database_coverage": "Tables with constraint tests",
+}
+TILE_FILL = PatternFill("solid", fgColor="EEF4FC")
+
+
+def _tiles(ws, row: int, tiles: list[tuple[str, Any, str]]) -> int:
+    """Number tiles across the sheet: a big number, its label, and a small note under it."""
+    for index, (label, value, sub) in enumerate(tiles):
+        col = index + 1
+        for r in range(row, row + 3):
+            ws.cell(row=r, column=col).fill = TILE_FILL
+        number = ws.cell(row=row, column=col, value=value)
+        number.font = Font(name="Calibri", size=22, bold=True, color="111827")
+        number.alignment = Alignment(horizontal="left", vertical="bottom", indent=1)
+        caption = ws.cell(row=row + 1, column=col, value=label)
+        caption.font = Font(name="Calibri", size=10, bold=True, color="374151")
+        caption.alignment = Alignment(indent=1)
+        detail = ws.cell(row=row + 2, column=col, value=sub)
+        detail.font = Font(name="Calibri", size=9, color="6B7280")
+        detail.alignment = Alignment(indent=1, vertical="top", wrap_text=True)
+    ws.row_dimensions[row].height = 34
+    ws.row_dimensions[row + 2].height = 26
+    return row + 4
+
+
 def _summary(ws, kb: KnowledgeBase) -> None:
     row = title_block(ws, f"QA report: {kb.project.get('name', '')}",
                       f"Generated {datetime.now().strftime('%Y-%m-%d %H:%M')} by AutoTest Architect {__version__}. "
                       "Test cases are designs. Nothing has been executed.")
-    row = section(ws, row, "How to use this workbook")
-    for line in [
-        "Start with '3 Flows & Architecture' to see how a request moves through the application.",
-        "Use '5 Test Cases' to plan testing. Filter by Test Category, Priority or Module.",
-        "Use '6 Coverage Gaps' to see what is not covered yet and which questions to answer first.",
-        "Every table has filters on its header row. Use the sheet links below to jump to each sheet.",
-    ]:
-        ws.cell(row=row, column=1, value="• " + line)
-        row += 1
-    row += 1
+    metrics = kb.coverage.get("metrics", {})
+    done = sum(1 for m in kb.modules if m.status == "Completed")
+    flows_complete = sum(1 for f in kb.flows if f["completeness"].startswith("Complete"))
+    row = _tiles(ws, row, [
+        ("Business areas", len(kb.modules), f"{done} fully analysed"),
+        ("Screens", count_screens(kb), "distinct routes"),
+        ("Endpoints", len(kb.flows), f"{flows_complete} traced to a table"),
+        ("Tables", sum(1 for c in kb.catalogue if c["type"] == "Table"), "from entities and SQL"),
+        ("Test cases", len(kb.test_cases), "designed, not executed"),
+        ("Gaps to close", len(kb.coverage.get("gaps", [])), f"{len(kb.open_questions)} open question(s)"),
+    ])
+
     notices = list(kb.limitations)
     if not kb.modules and not kb.test_cases:
         notices.insert(0, "Nothing was analysed. No supported source files produced a module, so this workbook contains no test cases. Check the limitations below.")
-    if notices:
-        row = section(ws, row, "Read first: limitations of this analysis")
-        for notice in notices[:8]:
-            ws.cell(row=row, column=1, value="• " + notice)
-            row += 1
-        if len(notices) > 8:
-            ws.cell(row=row, column=1, value=f"• {len(notices) - 8} more in '8 Discovery Log'.")
-            row += 1
-        row += 1
     externals = sorted({e.data.get("name", "") for e in kb.evidence if e.kind == "external" and e.data.get("unverified")})
     if externals:
-        ws.cell(row=row, column=1, value=f"• Scope: this analysis covers only this repository. {len(externals)} outside service(s) are called ({', '.join(externals)}); for each call, only the request the app sends is tested.")
-        row += 2
+        notices.insert(0, f"Scope: this analysis covers only this repository. {len(externals)} outside service(s) are called "
+                          f"({', '.join(externals)}); for each call, only the request the app sends is tested.")
+    if notices:
+        row = section(ws, row, "Read first")
+        for notice in notices[:8]:
+            cell = ws.cell(row=row, column=1, value="•  " + notice)
+            ws.merge_cells(start_row=row, start_column=1, end_row=row, end_column=BANNER_COLUMNS)
+            cell.alignment = Alignment(wrap_text=True, vertical="top")
+            ws.row_dimensions[row].height = 15 * max(1, -(-len(notice) // 190))
+            row += 1
+        if len(notices) > 8:
+            row = note(ws, row, f"{len(notices) - 8} more in '{LOG}'.")
+        row += 1
+
+    row = section(ws, row, "Design coverage")
+    rows = []
+    for key, label in METRIC_LABELS.items():
+        m = metrics.get(key, {})
+        rows.append((label, m.get("covered", 0), m.get("total", 0),
+                     "not applicable" if m.get("percent") is None else round(float(m["percent"]), 1)))
+    first, end = table(ws, row, ["Measure", "Covered", "Of", "Share %"], rows, freeze=False, autofilter=False)
+    data_bars(ws, 4, first, end - 1)
+    row = end + 1
+
+    row = section(ws, row, "Test cases by category")
+    categories = Counter(t["test_category"] for t in kb.test_cases).most_common()
+    first, end = table(ws, row, ["Category", "Test cases"], categories or [("none", 0)], freeze=False, autofilter=False)
+    if categories:
+        chart = BarChart()
+        chart.type = "bar"
+        chart.style = 10
+        chart.title = "Test cases by category"
+        chart.legend = None
+        chart.y_axis.majorGridlines = None
+        chart.x_axis.delete = False  # newer openpyxl hides axes unless told otherwise: the labels must show
+        chart.y_axis.delete = False
+        chart.add_data(Reference(ws, min_col=2, min_row=first - 1, max_row=end - 1), titles_from_data=True)
+        chart.set_categories(Reference(ws, min_col=1, min_row=first, max_row=end - 1))
+        chart.series[0].graphicalProperties.solidFill = "2A78D6"
+        chart.series[0].graphicalProperties.line.solidFill = "2A78D6"
+        chart.x_axis.scaling.orientation = "maxMin"  # largest category on top
+        chart.height = max(6.0, 0.55 * len(categories) + 2)
+        chart.width = 15
+        ws.add_chart(chart, f"D{first - 1}")
+    row = max(end, first + int(max(6.0, 0.55 * len(categories) + 2) * 2)) + 1
+
     row = section(ws, row, "Key numbers")
     row = write_table(ws, row, ["Item", "Count"], _counts(kb), freeze=False, autofilter=False) + 1
-    row = section(ws, row, "Coverage of the test design")
-    metrics = kb.coverage.get("metrics", {})
-    labels = {
-        "module_discovery": "Modules analysed", "module_completed": "Modules fully analysed",
-        "feature_mapping": "Features with tests", "field_validation": "Fields with validation tests",
-        "api_coverage": "Endpoints with tests", "business_rule_coverage": "Business rules with tests",
-        "workflow_coverage": "Workflows with tests", "database_coverage": "Tables with constraint tests",
-    }
-    rows = []
-    for key, label in labels.items():
-        m = metrics.get(key, {})
-        share = "not applicable" if m.get("percent") is None else f"{m.get('percent')}%"
-        rows.append((label, f"{m.get('covered', 0)} of {m.get('total', 0)}", share))
-    row = write_table(ws, row, ["Measure", "Covered", "Share"], rows, freeze=False, autofilter=False) + 1
-    row = section(ws, row, "Sheets")
+    row = section(ws, row, "Sheets in this workbook")
     guide = [
         (MODULES, "Each module with its status and counts, then every form field with its constraints"),
         (FLOWS, "One exact flow per endpoint, from the page that calls it to the table it writes, and the diagrams"),
@@ -148,10 +214,13 @@ def _summary(ws, kb: KnowledgeBase) -> None:
     row = write_table(ws, row, ["Sheet", "What it contains"], guide, freeze=False, autofilter=False)
     for index, (name, _text) in enumerate(guide):
         internal_link(ws.cell(row=header_row + 1 + index, column=1), name, 1, "A", text=name)
-    ws.cell(row=row + 1, column=1, value="Limitations and open questions are in '6 Coverage Gaps' and '8 Discovery Log'.")
-    ws.column_dimensions["A"].width = 34
-    ws.column_dimensions["B"].width = 96
-    ws.column_dimensions["C"].width = 20
+        ws.merge_cells(start_row=header_row + 1 + index, start_column=2, end_row=header_row + 1 + index,
+                       end_column=BANNER_COLUMNS)
+    ws.merge_cells(start_row=header_row, start_column=2, end_row=header_row, end_column=BANNER_COLUMNS)
+    note(ws, row + 1, f"Limitations and open questions are in '{GAPS}' and '{LOG}'. Every table has filters on its header row.")
+    for letter, width in zip("ABCDEFGH", (30, 16, 16, 16, 16, 16, 16, 16)):
+        ws.column_dimensions[letter].width = width
+    ws.sheet_view.showGridLines = False
 
 
 def _counts(kb: KnowledgeBase) -> list[tuple[str, int]]:
@@ -160,9 +229,9 @@ def _counts(kb: KnowledgeBase) -> list[tuple[str, int]]:
         ("Modules", len(kb.modules)),
         ("Flows (one per endpoint)", len(kb.flows)),
         ("Flows complete from page to table", sum(1 for f in kb.flows if f["completeness"].startswith("Complete"))),
-        ("Pages", sum(1 for c in catalogue if c["type"] == "Page")),
+        ("Screens (routes)", count_screens(kb)),
         ("Classes (controllers, services, repositories and others)",
-         sum(1 for c in catalogue if c["type"] not in ("Endpoint", "Page", "Table", "External service"))),
+         sum(1 for c in catalogue if c["type"] in ("Controller", "Service", "Repository", "Entity", "DTO", "Configuration", "Security", "Database context", "Class"))),
         ("Database tables", sum(1 for c in catalogue if c["type"] == "Table")),
         ("Form fields", sum(len(r.get("fields", [])) for r in kb.module_records.values())),
         ("Test cases", len(kb.test_cases)),
@@ -212,16 +281,18 @@ def _flows_and_architecture(ws, kb: KnowledgeBase) -> tuple[dict[str, int], int]
     start = title_block(ws, "Flows and architecture",
                         "Section A: each endpoint's exact flow, from page to table. Sections B to E: the wider architecture.")
     row = section(ws, start, "A. Use-case flows")
-    headers = ["Flow", "Endpoint", "Module", "Access", "Pages that call it", "Steps (page to table)",
-               "Tables written", "Completeness", "Source"]
+    headers = ["Flow", "Endpoint", "Module", "Who may call it", "Pages that call it", "Steps (page to table)",
+               "Tables (R = read, W = write)", "Completeness", "Source"]
     rows = []
     for f in kb.flows:
-        access = f["auth"] + (f" ({', '.join(f['roles'])})" if f["roles"] else "")
-        steps = "\n".join(f"{i}. {s['layer']}: {s['label']}" for i, s in enumerate(f["steps"], start=1)
-                          if s["layer"] != "API call")
+        access = access_rule(f.get("auth", "Not evidenced"), f.get("roles")) + \
+            (f" Rule in {f['auth_source']}." if f.get("auth_source") else "")
+        shown = [s for s in f["steps"] if s["layer"] != "API call"]
+        steps = "\n".join(f"{i}. {s['layer']}: {s['label']}" for i, s in enumerate(shown, start=1))
+        tables = ", ".join(f"{tb} {kind}" for tb, kind in sorted(table_access(f).items()))
         rows.append((f["id"], f["title"], module_name_of(kb, f["module"]), access,
                      ", ".join(f["pages"]) or "none found", steps,
-                     ", ".join(f["tables"]) or "none", f["completeness"], f"{f['file']}:{f['line']}"))
+                     tables or "none", f["completeness"], f"{f['file']}:{f['line']}"))
     first, end = table(ws, row, headers, rows or [(NO_TEST_MARKER, "", "", "", "", "", "", "", "")])
     flow_rows = {f["id"]: first + i for i, f in enumerate(kb.flows)}
     status_formatting(ws, headers.index("Completeness") + 1, first, first + max(len(rows), 1) - 1)
@@ -351,7 +422,7 @@ def _explanations(ws, kb: KnowledgeBase) -> None:
         title_block(ws, "Module explanations",
                     "Not requested for this run. Run the analysis again with explanations set to yes to add them.")
         return
-    from autotest_architect.reporting.plain_language import endpoints_for_module, module_purpose
+    from autotest_architect.reporting.plain_language import area_purpose, endpoints_for_module, screens_of
     start = title_block(ws, "Module explanations",
                         "Section A: one row per module, with each API endpoint in plain language. "
                         "Section B: the full detailed explanation of each module and submodule.")
@@ -364,11 +435,11 @@ def _explanations(ws, kb: KnowledgeBase) -> None:
         detail = next((r for r in kb.explanations if r["module_id"] == m.module_id and r["type"] == "Module"), {})
         flows = [f for f in kb.flows if f["module"] == m.key]
         endpoints = endpoints_for_module(rec, flows)
-        screens = [f["name"].split(" screen ")[-1] for f in rec.get("features", []) if f.get("kind") == "Screen"]
+        screens = screens_of(rec)
         tables = sorted({tb for f in flows for tb in f["tables"]})
         summary.append((
             m.module_id, m.name, m.status,
-            module_purpose(m.name, rec.get("apis", [])),
+            area_purpose(m, rec, kb.flows, {x.key: x.name for x in kb.modules}, kb.evidence),
             f"{len(screens)}: " + ", ".join(screens) if screens else "none found",
             "\n".join(f"{e['endpoint']}: {e['description']} Called from: {e['called_by']}." for e in endpoints) or "No API endpoints.",
             ", ".join(tables) or "none found",

@@ -90,7 +90,8 @@ document, the workbook and the interactive report, all in that folder.
 
 Before running, state the supported stack so the user knows what to expect:
 
-- **Analysed:** Python, JavaScript, TypeScript, Vue, HTML, Java, Kotlin, C#, Go (net/http, Gin/Echo/chi routes, GORM
+- **Analysed:** Python (Flask, FastAPI, Django), JavaScript and TypeScript (React, Angular, Vue, Express, NestJS), HTML,
+  Java and Kotlin (Spring, including Spring Security rules), C# (ASP.NET Core), Go (net/http, Gin/Echo/chi routes, GORM
   models), SQL, Prisma, and Dart (Flutter: screens, HTTP calls, text fields, navigation and validation messages).
 - **Not analysed yet:** Ruby, PHP, Rust, Swift and other languages. They are listed as limitations, not silently skipped.
 - **Never treated as application code:** test folders (`tests`, `spec`, `e2e`, `cypress` and similar), dependency folders
@@ -107,7 +108,10 @@ python -m autotest_architect --project "<project root>" --explanations <yes|no> 
 ```
 
 - Tell the user the analysis is running. A large repository can take a minute or more.
-- Re-running resumes automatically: completed modules whose files have not changed are reused. Add `--fresh` only when the user asks for a full re-run.
+- Re-running resumes automatically: completed modules whose files have not changed are reused. A module is analysed
+  again when its own files, the files that decide its access rules (a central SecurityConfig), or AutoTest Architect
+  itself changed. Add `--fresh` only when the user asks for a full re-run.
+- An unexpected failure prints one line; the full details are appended to the log. Report that line exactly.
 - Exit code 0: the workbook was written **and** re-opened and validated.
 - Exit code 1: the workbook failed validation. The issues are printed. Report them exactly and do not claim success.
 - Exit code 2: the arguments were wrong (for example, the project folder does not exist).
@@ -126,14 +130,19 @@ plain language, and keep it short enough to read in one screen:
    - Word document (`<output>/AutoTest_Architect_Documentation.docx`, about seven pages): what the application does
      (from its README when there is one), how it fits together, then each business area with its purpose, every
      endpoint in plain language, its screens, its tables, who may use it and its rules; then coverage and limitations.
-   - Workbook (`<output>/AutoTest_Architect_QA_Report.xlsx`): every test case, and in the Explanations sheet each
-     module's endpoints in plain language.
-   - Interactive report (`<output>/index.html`): tabs Overview, Architecture (choose a business area to see its
-     request paths as steps from screen to table), Flows, Modules, Tests and coverage, Limitations.
+   - Workbook (`<output>/AutoTest_Architect_QA_Report.xlsx`): the Summary sheet is a dashboard (number tiles, "Read
+     first" notes, design coverage with data bars, a chart of test cases by category, links to every sheet); every test
+     case is on the Test Cases sheet; the Explanations sheet gives each module's endpoints in plain language.
+   - Interactive report (`<output>/index.html`, works offline, light and dark): Overview (key numbers, coverage and
+     category charts, a card per business area), Architecture ("Whole system" map with the area-by-table read/write
+     matrix, then each area's request paths from screen to table), Flows (who may call each endpoint, the rule that
+     says so, and the tables it reads or writes), Business areas, Test cases (filter by area, category, priority, or
+     search; click a case for its steps), Coverage, Limitations. The search box at the top finds areas and endpoints.
    - Pictures in `<output>/technical/diagrams/`: `system_architecture.png` (frontend, backend, database with counts),
      `table_access.png` (which area reads or writes which table: R, W, R/W, or ? when a method name does not say),
      `module_dependencies.png` (only when one area uses another), `data_flow.png` (screens, endpoints and tables per
-     area), and one flow picture per area in `modules/`.
+     area), and one picture per area in `modules/` (`MOD-004_Category.png`) with one card per request path. Pictures
+     from an earlier run are removed, so the folder always matches the code.
 3. **What was found.** Stack detected, and the counts of modules, endpoints, screens, tables and test cases.
 4. **Module status.** How many are Completed and which are Partially Analysed, with the reason. Areas with no
    endpoint, screen or table are not listed as modules; they appear as one limitation line ("Not listed as modules").

@@ -5,10 +5,12 @@ Detailed explanations are generated only when the user answers yes.
 
 ## Plain-language summary (always)
 Every module gets, in the workbook's Explanations sheet (Section A), the HTML report's Modules tab and the Word document:
-- **Purpose:** built from the module's own endpoints ("Lets users create, read, update, delete fee records through
-  7 endpoint(s)"). A README paragraph is never repeated as a module purpose.
-- **Each endpoint in one sentence:** what it does, the handler, the tables it uses, and who may call it
-  ("Login needed, role ADMIN", "Public: no login is needed", or "Login rule not found in the code").
+- **Name:** when every path of an area uses the same longer name (`/low-stock`), that name is shown ("Low stock").
+- **Purpose:** built from the area's own endpoints ("Lists categories; creates a category; ... 5 endpoints"). A screen-only
+  area says which requests its screens send to other areas. A README paragraph is never repeated as an area purpose.
+- **Each endpoint in one sentence:** what it does ("Signs a user in", "Reads one product by barcode"), the tables it
+  reads or writes, and who may call it ("Login needed, role ADMIN or STAFF", "Public: no login is needed", or
+  "Login rule not found in the code").
 - **Called from:** the screens that call the endpoint, or the service file when no screen is found.
 
 ## Detailed explanation (when requested)

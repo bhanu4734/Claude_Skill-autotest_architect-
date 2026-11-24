@@ -89,13 +89,17 @@ def split_words(name: str) -> list[str]:
 
 
 UNCOUNTABLE = frozenset({"analytics", "statistics", "diagnostics", "logistics", "ethics", "physics",
-                         "economics", "mathematics", "news", "status"})
+                         "economics", "mathematics", "news", "status", "settings", "series", "species", "access",
+                         "address", "business", "progress", "process", "class", "canvas", "alias", "bus",
+                         "campus", "census", "corpus", "virus", "bonus", "apparatus"})
 
 
 def singular(word: str) -> str:
     """Small, predictable singularisation for resource names (employees -> employee)."""
     if word in UNCOUNTABLE:
         return word
+    if word.endswith("es") and word[:-2] in UNCOUNTABLE:  # statuses -> status, addresses -> address, buses -> bus
+        return word[:-2]
     if len(word) > 4 and word.endswith("ies"):
         return word[:-3] + "y"
     if len(word) > 4 and word.endswith(("sses", "shes", "ches", "xes")):
@@ -137,6 +141,8 @@ def chain_from_file(rel_path: str) -> list[str]:
     stem = re.sub(r"\.[^.]+$", "", parts[-1]) if parts else ""
     stem = re.sub(r"\.(test|spec|controller|service|routes?|model|component|module|dto)$", "", stem, flags=re.I)
     lowered = [d.lower() for d in dirs]
+    if {"dto", "dtos"} & set(lowered):  # dto/request/LoginRequest.java: Request names the data shape, not a submodule
+        stem = re.sub(r"(?<=[a-z0-9])(Request|Response|Dto|DTO)$", "", stem)
 
     container_index = next((i for i, d in enumerate(lowered) if d in CONTAINER_DIRS), None)
     chain: list[str] = []
@@ -176,11 +182,32 @@ def chain_from_name(name: str) -> list[str]:
     return chain
 
 
+SOURCE_EXTENSION = re.compile(r"\.(m?jsx?|cjs|tsx?|vue)$")
+
+
 def import_resolves_to(target: str, file: str) -> bool:
-    """True when an extension-less import target (relative to the repository) names this source file,
-    either directly or as the index file of a folder."""
-    base = re.sub(r"\.(jsx?|tsx?|vue)$", "", file)
+    """True when an import target (relative to the repository) names this source file, with or without its
+    extension ('./api' and './api.js' both name src/api.js), or as the index file of a folder."""
+    base = SOURCE_EXTENSION.sub("", file)
+    target = SOURCE_EXTENSION.sub("", target)
     return target == base or base == target + "/index"
+
+
+def snake_case(name: str) -> str:
+    """SalesOrderItem -> sales_order_item; keeps acronyms whole (OrderID -> order_id)."""
+    return re.sub(r"(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])", "_", name).lower()
+
+
+def table_key(name: str) -> str:
+    """One key per database table, whatever names it: the SQL table 'categories', the class 'Category' and the
+    snake-case name 'category' all give 'category'; 'sales_order_items' and 'SalesOrderItem' both give
+    'sales_order_item'. Used to merge a table described both by a class and by SQL, and never to merge two
+    different tables (PurchaseOrder and PurchaseOrderItem keep different keys)."""
+    words = [w for w in re.split(r"[^a-z0-9]+", snake_case(name.strip().strip('`"[]'))) if w]
+    if not words:
+        return name.lower()
+    words[-1] = singular(words[-1])
+    return "_".join(words)
 
 
 def strip_placeholders(text: str) -> str:

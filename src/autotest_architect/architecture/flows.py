@@ -10,8 +10,10 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from autotest_architect.discovery.common import Evidence, import_resolves_to
-from autotest_architect.discovery.module_builder import normalise_path
+import re
+
+from autotest_architect.discovery.common import Evidence, import_resolves_to, read_text, snake_case, table_key
+from autotest_architect.discovery.module_builder import route_key
 from autotest_architect.logger import get_logger
 
 log = get_logger("flows")
@@ -26,8 +28,10 @@ def _stem(path: str) -> str:
 
 
 class _Flows:
-    def __init__(self, evidence: list[Evidence]) -> None:
+    def __init__(self, evidence: list[Evidence], root: Path | None = None) -> None:
         self.evidence = evidence
+        self.root = root
+        self._texts: dict[str, str] = {}
         self.classes = [e for e in evidence if e.kind == "class"]
         self.by_name: dict[str, Evidence] = {}
         for item in self.classes:
@@ -43,11 +47,22 @@ class _Flows:
             name = item.data["name"]
             if item.data["kind"] == "entity" and name not in self.entities:
                 self.entities[name] = Evidence("entity", item.file, item.line, item.chain, {
-                    "name": name, "table": item.data.get("table") or name.lower(),
+                    "name": name, "table": item.data.get("table") or snake_case(name),
                     "technology": "JPA / Hibernate" if item.data["language"] in ("Java", "Kotlin") else item.data["language"],
                     "columns": [{"name": f["name"], "type": f["type"]} for f in item.data["fields"]],
                     "primary_keys": [],
                 })
+        # the table name a reader sees: the SQL name when the class and the SQL name the same table differently
+        self.sql_tables = {table_key(e.data.get("table") or e.data["name"]): e.data.get("table") or e.data["name"]
+                           for e in evidence if e.kind == "entity" and e.data.get("technology") == "SQL DDL"}
+        # interface -> the class that implements it (ProductService -> ProductServiceImpl), for flows through interfaces
+        self.implementations: dict[str, Evidence] = {}
+        for item in self.classes:
+            # generics and a Kotlin primary constructor are not supertypes: (private val repo: Repo) names a field type
+            header = re.sub(r"\([^)]*\)", "", re.sub(r"<[^>]*>", "", item.data.get("header", "")))
+            for name in re.findall(r"\b([A-Z]\w*)\b", header):
+                if name != item.data["name"] and item.data.get("declared_as") != "interface":
+                    self.implementations.setdefault(name, item)
         self.routes = [e for e in evidence if e.kind == "route"]
         self.api_calls = [e for e in evidence if e.kind == "api_call"]
         self.imports = [e for e in evidence if e.kind == "import"]
@@ -58,14 +73,16 @@ class _Flows:
 
     # ------------------------------------------------------------------ frontend side
     def matching_calls(self, endpoint: Evidence) -> list[Evidence]:
-        target = normalise_path(endpoint.data["path"])
+        target = route_key(endpoint.data["path"])
         found = []
         for call in self.api_calls:
-            if call.data.get("method") != endpoint.data["method"]:
+            if endpoint.data["method"] != "ANY" and call.data.get("method") != endpoint.data["method"]:
                 continue
-            called = normalise_path(call.data["path"])
-            if called == target or (target.startswith(called.rstrip("/") + "/") and
-                                    "/" not in target[len(called.rstrip("/")) + 1:]):
+            called = route_key(call.data["path"])
+            # '/orders/' + id is built by concatenation: the raw path ends with a slash and the id follows it
+            concatenated = call.data["path"].endswith("/") and target.startswith(called + "/") and \
+                target[len(called) + 1:] == "{}"
+            if called == target or concatenated:
                 found.append(call)
         return found
 
@@ -86,25 +103,54 @@ class _Flows:
         stem = _stem(page_file)
         return next((r for r in self.routes if r.data.get("component") == stem), None)
 
+    def _text(self, file: str) -> str:
+        if self.root is None:
+            return ""
+        if file not in self._texts:
+            self._texts[file] = read_text(self.root / file, 1_000_000) or ""
+        return self._texts[file]
+
+    def _uses(self, file: str, member: str, owner: str = "") -> bool:
+        """Whether a file calls the function that makes the request. A file that uses the service object directly must
+        call that member on it (suppliersAPI.create(), not productsAPI.create()); a file that reaches it through a
+        wrapper (useAuth().login) must call a function of the same name. Unknown (no member or no text) counts as yes."""
+        if not member:
+            return True
+        text = self._text(file)
+        if not text:
+            return True
+        if owner and re.search(rf"\b{re.escape(owner)}\s*\.", text):
+            return re.search(rf"\b{re.escape(owner)}\s*\.\s*{re.escape(member)}\s*\(", text) is not None
+        return re.search(rf"\b{re.escape(member)}\s*\(", text) is not None
+
     def entry_pages(self, endpoint: Evidence) -> list[tuple[str, Evidence | None]]:
-        """Pages that reach the endpoint: the files importing the API client, or a file importing it that is a routed page."""
+        """Pages that reach the endpoint. A file importing the API client counts only when it calls the function
+        that makes the request (login(), getLowStock()). A shared file in between, such as an auth context, is
+        followed one level up, and every page above it that calls the same function is kept, not just the first."""
         pages: list[tuple[str, Evidence | None]] = []
         seen: set[str] = set()
+
+        def add(file: str, route: Evidence | None) -> None:
+            if file not in seen:
+                seen.add(file)
+                pages.append((file, route))
+
         for call in self.matching_calls(endpoint):
-            for importer in self.importers(call.file, call.data.get("owner", "")):
-                found = None
+            if call.data.get("automatic"):
+                continue  # sent by the API client on its own (an interceptor refreshing a token): no page calls it
+            member = call.data.get("member", "")
+            owner = call.data.get("owner", "")
+            for importer in self.importers(call.file, owner):
+                if not self._uses(importer, member, owner):
+                    continue
                 if self.route_for(importer):
-                    found = (importer, self.route_for(importer))
-                else:  # a component the page is built from: look one level further up for the routed page
-                    for upper in self.importers(importer)[:6]:
-                        if self.route_for(upper):
-                            found = (upper, self.route_for(upper))
-                            break
-                if found is None:
-                    found = (importer, None)
-                if found[0] not in seen:
-                    seen.add(found[0])
-                    pages.append(found)
+                    add(importer, self.route_for(importer))
+                    continue
+                uppers = [u for u in self.importers(importer) if self.route_for(u) and self._uses(u, member)]
+                for upper in uppers:
+                    add(upper, self.route_for(upper))
+                if not uppers:
+                    add(importer, None)
         return pages
 
     # ------------------------------------------------------------------ backend side
@@ -123,11 +169,15 @@ class _Flows:
         key = receiver.lstrip("_").lower()
         if key in SKIPPED_RECEIVERS:
             return None
+        target = None
         if key in fields:
-            return self.by_name.get(fields[key])
-        if receiver[:1].isupper():
-            return self.by_name.get(receiver)
-        return None
+            target = self.by_name.get(fields[key])
+        elif receiver[:1].isupper():
+            target = self.by_name.get(receiver)
+        if target is not None and target.data.get("declared_as") == "interface" and target.data["kind"] != "repository":
+            # a service injected by its interface runs the code of the class that implements it
+            target = self.implementations.get(target.data["name"], target)
+        return target
 
     def walk(self, cls: Evidence, method: dict, steps: list[dict], depth: int, visited: set) -> None:
         if depth >= MAX_DEPTH:
@@ -144,8 +194,10 @@ class _Flows:
                 entity = self.entities.get(target.data["entity"])
                 if entity:
                     columns = ", ".join(c["name"] for c in entity.data.get("columns", [])[:12])
-                    steps.append(_step("Table", f"{entity.data.get('table') or entity.data['name']}",
-                                       entity.file, entity.line, detail=f"entity {entity.data['name']}: {columns}"))
+                    table = entity.data.get("table") or entity.data["name"]
+                    table = self.sql_tables.get(table_key(table), table)
+                    steps.append(_step("Table", table, entity.file, entity.line,
+                                       detail=f"entity {entity.data['name']}: {columns}"))
                 continue
             if kind not in WALKED_KINDS:
                 continue
@@ -221,6 +273,8 @@ def _flow_record(endpoint: Evidence, steps: list[dict], pages, calls) -> dict:
         completeness = "Ends at a service: no repository call could be resolved"
     elif not tables:
         completeness = "Ends at the controller: no further calls were resolved"
+    elif not pages and calls and all(c.data.get("automatic") for c in calls):
+        completeness = "Complete from controller to table; sent automatically by the API client"
     elif not pages:
         completeness = "Complete from controller to table; no calling page was found"
     else:
@@ -233,6 +287,7 @@ def _flow_record(endpoint: Evidence, steps: list[dict], pages, calls) -> dict:
         "handler": endpoint.data.get("handler", ""),
         "auth": endpoint.data.get("auth", "Not evidenced"),
         "roles": endpoint.data.get("roles", []),
+        "auth_source": endpoint.data.get("auth_source", ""),
         "file": endpoint.file,
         "line": endpoint.line,
         "tables": tables,
@@ -240,8 +295,9 @@ def _flow_record(endpoint: Evidence, steps: list[dict], pages, calls) -> dict:
         "steps": unique,
         "pages": [p for p, _ in pages],
         "api_calls": len(calls),
+        "automatic": bool(calls) and all(c.data.get("automatic") for c in calls) and not pages,
     }
 
 
-def build_flows(evidence: list[Evidence]) -> list[dict]:
-    return _Flows(evidence).all_flows()
+def build_flows(evidence: list[Evidence], root: Path | None = None) -> list[dict]:
+    return _Flows(evidence, root).all_flows()
