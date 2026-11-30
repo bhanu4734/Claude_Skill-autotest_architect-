@@ -10,7 +10,7 @@ import ast
 import re
 from pathlib import Path
 
-from autotest_architect.discovery.common import Evidence, chain_from_file, line_at, read_text
+from autotest_architect.discovery.common import Evidence, chain_from_file, line_at, read_text, singular, snake_case
 from autotest_architect.discovery.repository_discovery import ProjectInventory
 from autotest_architect.logger import get_logger
 
@@ -86,16 +86,39 @@ def _enum_candidates(rel: str, text: str) -> list[tuple[str, list[str], int]]:
 MAX_STATES = 12  # a state machine has a handful of states; a longer list is data (table columns, options)
 
 
+def _state_key(member: str) -> str:
+    """A state in one spelling: InProgress, inProgress, IN_PROGRESS and 'in progress' all give IN_PROGRESS."""
+    return snake_case(member.strip()).replace(" ", "_").upper()
+
+
 def _is_state_like(name: str, members: list[str]) -> bool:
-    """A list is a set of states when its name says so (OrderStatus) or when most of its items are known states.
-    A list of table column definitions (code, name, Active, Inactive, flex, center) has few known states and is rejected."""
+    """A list is a set of states when its name says so (OrderStatus) and its members are enum-style names, or when
+    most of its items are known states. Constants (PENDING, IN_REVIEW) and PascalCase members (Draft, InReview, as
+    C# and TypeScript write them) both count. A list of table column definitions (code, name, Active, Inactive, flex,
+    center) mixes styles, has few known states and is rejected."""
     if not 2 <= len(members) <= MAX_STATES:
         return False
     constants = all(re.fullmatch(r"[A-Z][A-Z0-9_]+", m) for m in members)  # PRESENT, ABSENT, PAID (enum constants)
-    known = sum(1 for m in members if m.upper().replace(" ", "_") in KNOWN_STATES)
-    if STATE_NAME_RE.search(name) and constants:
+    pascal = all(re.fullmatch(r"[A-Z][a-z0-9]+(?:[A-Z][a-z0-9]+)*", m) for m in members)  # Draft, InReview, PartiallyPaid
+    known = sum(1 for m in members if _state_key(m) in KNOWN_STATES)
+    if STATE_NAME_RE.search(name) and (constants or pascal):
         return True
     return known >= 2 and known / len(members) >= 0.6
+
+
+# words that name the list, not what its states belong to: STATUS_OPTIONS, statusList, ALL_STATES, StatusEnum
+GENERIC_LIST_WORDS = {"enum", "type", "kind", "value", "option", "list", "choice", "label", "map", "all", "default",
+                      "const", "constant", "item", "select", "dropdown", "filter", "color", "colour", "name", "display"}
+
+
+def _workflow_subject(name: str, chain: list[str]) -> str:
+    """What a set of states belongs to: OrderStatus, ORDER_STATUS and the CHECK constraint orders.status all give
+    'order'. A bare name (Status) falls back to the file's module. Two workflows are one only when their subjects and
+    states agree, so OrderStatus and PaymentStatus with the same states stay two workflows."""
+    words = [w for w in re.split(r"[^a-z0-9]+", snake_case(name.replace(".", "_"))) if w]
+    words = [singular(w) for w in words if not STATE_NAME_RE.fullmatch(w)]
+    words = [w for w in words if w not in GENERIC_LIST_WORDS]
+    return "_".join(words) or (chain[0] if chain else "")
 
 
 def scan_workflows(root: Path, inventory: ProjectInventory, max_bytes: int,
@@ -103,6 +126,7 @@ def scan_workflows(root: Path, inventory: ProjectInventory, max_bytes: int,
                    limitations: list[str]) -> list[Evidence]:
     evidence: list[Evidence] = []
     seen_state_sets: set[tuple] = set()
+    found: list[tuple[int, str, str, list[str], int, list[str]]] = []
     for source in inventory.files:
         if source.category != "source" or source.language not in ("Python", "Java", "Kotlin", "C#", "TypeScript", "JavaScript"):
             continue
@@ -115,21 +139,28 @@ def scan_workflows(root: Path, inventory: ProjectInventory, max_bytes: int,
             log.exception("Workflow analysis failed for %s", source.rel)
             limitations.append(f"Could not analyse states in {source.rel} ({type(exc).__name__}: {exc}).")
             continue
-        for name, members, line in candidates:
-            signature = tuple(sorted(members))
-            if signature in seen_state_sets:
-                continue  # the same states in another file (an enum and a map of it) are one workflow
-            if _is_state_like(name, members):
-                seen_state_sets.add(signature)
-                evidence.append(Evidence("workflow", source.rel, line, chain_from_file(source.rel), {
-                    "name": name, "states": members, "source": "enum"}, "Inferred"))
+        # the backend's enum is the source of truth: when the frontend repeats its states, the enum's name is kept
+        rank = 0 if source.language in ("Python", "Java", "Kotlin", "C#") else 1
+        found.extend((rank, source.rel, name, members, line, chain_from_file(source.rel))
+                     for name, members, line in candidates)
+    for _rank, rel, name, members, line, chain in sorted(found, key=lambda f: (f[0], f[1], f[4])):
+        # the same states of the same subject in another file (a backend enum and its frontend copy) are one workflow
+        signature = (_workflow_subject(name, chain), tuple(sorted(_state_key(m) for m in members)))
+        if signature in seen_state_sets:
+            continue
+        if _is_state_like(name, members):
+            seen_state_sets.add(signature)
+            evidence.append(Evidence("workflow", rel, line, chain, {
+                "name": name, "states": members, "source": "enum"}, "Inferred"))
 
     for ev in db_evidence:
         if ev.kind != "entity":
             continue
         for column in ev.data.get("columns", []):
             values = column.get("check_values") or []
-            signature = tuple(sorted(values))
+            # orders.status belongs to the order; orders.payment_status to the payment
+            subject = _workflow_subject(column["name"], []) or _workflow_subject(ev.data["name"], ev.chain)
+            signature = (subject, tuple(sorted(_state_key(v) for v in values)))
             if values and STATE_NAME_RE.search(column["name"]) and signature not in seen_state_sets:
                 seen_state_sets.add(signature)
                 evidence.append(Evidence("workflow", ev.file, ev.line, ev.chain, {

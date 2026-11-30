@@ -30,7 +30,8 @@ source does not state the behaviour, the result says so ("Requires clarification
 and the case is listed in the Coverage Gaps sheet. No expectation is invented. Very short or widely repeated wording
 is reported by the quality check.
 - Sign-in steps follow the endpoint's rule: no sign-in for public endpoints, a user with the allowed role, or any
-  signed-in user. A `denyAll()` endpoint expects 403 for everyone.
+  signed-in user. A `denyAll()` endpoint expects 403 for everyone. It gets only refusal tests (401 without a token, 403
+  for every signed-in user): no success, invalid-payload or role tests, because no call to it can succeed.
 - A screen behind a route guard gets a test that a visitor who is not signed in cannot open it.
 
 ## Synthetic data

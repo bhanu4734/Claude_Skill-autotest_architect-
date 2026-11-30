@@ -105,6 +105,8 @@ def validate(kb: KnowledgeBase, tests: list[TestCase], project_root: Path, dupli
                     "Confirm the expected response and update the authentication design."
             elif "API" in categories and ("API negative" in categories or "Authentication" in categories):
                 status, reason, action = "Covered", "", ""
+            elif api.get("denied") and "Authorization" in categories and "Authentication" in categories:
+                status, reason, action = "Covered", "", ""  # denyAll(): only refusals can be tested
             else:
                 status, reason, action = "Partially Covered", "Only the positive API scenario is designed.", \
                     "Add invalid-payload and authentication scenarios."

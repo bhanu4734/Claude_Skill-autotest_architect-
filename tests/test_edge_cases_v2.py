@@ -8,7 +8,7 @@ from autotest_architect.discovery.common import import_resolves_to, singular, ta
 from autotest_architect.discovery.database_discovery import _parse_jvm, _parse_sql, _resolve_class_references
 from autotest_architect.discovery.frontend_discovery import _anchor_page, _scan_api_calls, _scan_routes
 from autotest_architect.discovery.go_backend import normalize_table
-from autotest_architect.discovery.module_builder import endpoint_lookup, route_key
+from autotest_architect.discovery.module_builder import endpoint_index, endpoint_lookup, route_key
 from autotest_architect.discovery.repository_discovery import ProjectInventory, _record_secrets, _record_yaml_secrets
 from autotest_architect.discovery.structure_analysis import CLASS_DECL, _parse_class
 from autotest_architect.discovery.workflow_analysis import _enum_candidates
@@ -40,7 +40,7 @@ def test_imports_with_an_extension_resolve():
 
 def test_routes_match_across_api_prefixes_and_any_method():
     assert route_key("/api/v1/orders/{id}") == route_key("/orders/:x") == "/orders/{}"
-    endpoints = {("ANY", "/orders"): "EP-1"}
+    endpoints = endpoint_index([("ANY", "/orders", "EP-1")])
     assert endpoint_lookup(endpoints, "POST", "/api/orders") == "EP-1"
 
 

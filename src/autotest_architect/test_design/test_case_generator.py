@@ -209,6 +209,8 @@ def _api_tests(ctx: _Ctx) -> list[TestCase]:
         mutating = api["method"] in ("POST", "PUT", "PATCH", "DELETE", "ANY")
         roles = api.get("roles", [])
         auth = api.get("auth_required", "Not evidenced")
+        # denyAll(): nobody may call it, so there is no successful call, no payload check and no allowed role to test
+        denied = bool(api.get("denied"))
         if auth == "No":
             sign_in = "No sign-in is needed: send the request without a session token."
         elif roles:
@@ -221,16 +223,17 @@ def _api_tests(ctx: _Ctx) -> list[TestCase]:
                             if status else f"Request to {endpoint} is accepted and returns a 2xx success response. "
                                             "The exact status code is not declared in source; confirm it.")
         test_data = "Synthetic payload that satisfies every mandatory field." if mutating else "No request body."
-        out.append(_base(ctx, scenario=f"Verify {endpoint} accepts a valid request", category="API",
-                         priority="High", severity="High",
-                         steps=[sign_in, f"Send {endpoint} with the synthetic payload.",
-                                "Check the status code and response body."],
-                         expected=expected_success, source=source, feature=feature,
-                         related_api=endpoint, test_data=test_data, feasibility="High",
-                         links={"features": [feature["feature_id"]] if feature else [], "fields": [],
-                                "apis": [api["api_id"]], "rules": [], "workflows": [], "entities": [],
-                                "integrations": []}))
-        if mutating and ctx.rec.get("fields"):
+        if not denied:
+            out.append(_base(ctx, scenario=f"Verify {endpoint} accepts a valid request", category="API",
+                             priority="High", severity="High",
+                             steps=[sign_in, f"Send {endpoint} with the synthetic payload.",
+                                    "Check the status code and response body."],
+                             expected=expected_success, source=source, feature=feature,
+                             related_api=endpoint, test_data=test_data, feasibility="High",
+                             links={"features": [feature["feature_id"]] if feature else [], "fields": [],
+                                    "apis": [api["api_id"]], "rules": [], "workflows": [], "entities": [],
+                                    "integrations": []}))
+        if mutating and ctx.rec.get("fields") and not denied:
             out.append(_base(ctx, scenario=f"Verify {endpoint} rejects an invalid payload", category="API negative",
                              priority="High", severity="High",
                              steps=[sign_in,
@@ -273,7 +276,7 @@ def _api_tests(ctx: _Ctx) -> list[TestCase]:
                              questions=[question],
                              links={"features": [feature["feature_id"]] if feature else [], "fields": [],
                                     "apis": [api["api_id"]], "rules": [], "workflows": [], "entities": [], "integrations": []}))
-        if api.get("denied"):  # denyAll(): nobody may call it
+        if denied:
             out.append(_base(ctx, scenario=f"Verify {endpoint} is refused to every user", category="Authorization",
                              priority="Critical", severity="Critical",
                              steps=["Sign in as a synthetic user with the widest role available.", f"Send {endpoint}."],
@@ -281,7 +284,7 @@ def _api_tests(ctx: _Ctx) -> list[TestCase]:
                              source=source, feature=feature, related_api=endpoint, feasibility="High",
                              links={"features": [feature["feature_id"]] if feature else [], "fields": [],
                                     "apis": [api["api_id"]], "rules": [], "workflows": [], "entities": [], "integrations": []}))
-        if roles:  # any one of the listed roles is allowed, so the refused user is one with none of them
+        if roles and not denied:  # any one of the listed roles is allowed, so the refused user is one with none of them
             allowed = " or ".join(roles)
             out.append(_base(ctx, scenario=f"Verify {endpoint} rejects a signed-in user who is not {allowed}",
                              category="Authorization", priority="Critical", severity="Critical",

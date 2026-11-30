@@ -149,6 +149,8 @@ plain language, and keep it short enough to read in one screen:
 5. **Design coverage.** Labelled as **design** coverage. State that no test has been executed.
 6. **Architecture comparison,** if a diagram was supplied: the missing, unverified and inconsistent items.
 7. **Limitations and open questions** that the owning team must answer. This is the most useful part; never drop it.
+   If a Spring Security rule could not be read (its paths come from a constant the tool could not resolve), say so
+   plainly: the access shown for the endpoints it covers needs checking by the team.
 8. **Scope.** The outside services the repository calls, and that only the request each call sends is tested.
 9. **Setup choices.** Say which defaults were used, if a question was skipped or unavailable.
 

@@ -40,7 +40,7 @@ from autotest_architect.test_design.test_case_generator import generate_test_cas
 from autotest_architect.discovery.common import Evidence
 from autotest_architect.discovery.database_discovery import scan_database
 from autotest_architect.discovery.frontend_discovery import scan_frontend
-from autotest_architect.discovery.module_builder import ModuleRecords, build_module, route_key
+from autotest_architect.discovery.module_builder import ModuleRecords, build_module, endpoint_index
 from autotest_architect.discovery.module_mapper import assign_modules, build_module_catalog
 from autotest_architect.discovery.repository_discovery import ProjectInventory, scan_repository
 from autotest_architect.discovery.structure_analysis import scan_structure
@@ -172,7 +172,7 @@ class Orchestrator:
                 by_module.setdefault(item.module_key, []).append(item)
         api_call_files = {c.file for c in api_calls}
         hashes_by_key: dict[str, dict[str, str]] = {}
-        all_endpoints = {(e.data["method"], route_key(e.data["path"])): e.module_key for e in evidence if e.kind == "endpoint"}
+        all_endpoints = endpoint_index((e.data["method"], e.data["path"], e.module_key) for e in evidence if e.kind == "endpoint")
         records_by_key: dict[str, ModuleRecords] = {}
         for module in modules:
             items = by_module.get(module.key, [])

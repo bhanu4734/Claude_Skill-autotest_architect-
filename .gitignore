@@ -9,3 +9,6 @@ AutoTest_Report/
 *.tmp
 .venv/
 venv/
+# .NET build output (created by dotnet build on the C# test fixtures)
+bin/
+obj/

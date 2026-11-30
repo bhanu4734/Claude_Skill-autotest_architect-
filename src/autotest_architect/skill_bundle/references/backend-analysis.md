@@ -22,6 +22,7 @@ POST to an action path below a resource (`/{id}/approve`) is **Custom action**, 
 - `No`: the source declares anonymous access (`[AllowAnonymous]`, `AllowAny`).
 - `Not evidenced`: no declaration found. The workbook asks the team to confirm the expected behaviour; it does not assume.
 - Roles come from role decorators and checks (`@Roles('admin')`, `Authorize(Roles="Admin")`, `hasRole('X')`).
+  An enum member names the role: `@Roles(Role.Admin)` gives the role Admin, never a role called "Role".
 - Spring Security: a class-level `@PreAuthorize` applies to every handler of the controller. The central
   `SecurityFilterChain` rules (`requestMatchers(...).permitAll()`, `.hasAnyRole(...)`, `.authenticated()`,
   `.anyRequest()...`) are read in order and the first rule that matches the method and path decides. The rule's file
@@ -29,12 +30,24 @@ POST to an action path below a resource (`/{id}/approve`) is **Custom action**, 
 - Spring also reads `@PreAuthorize("permitAll()")` (public), `hasAnyRole('A','B')` lists, `@Secured({...})`,
   `.access(...)`, `web.ignoring()` (public paths), `denyAll()` (nobody may call it) and the Kotlin `authorize(...)` DSL.
   Role names lose Spring's `ROLE_` prefix.
+- Matcher paths held in a constant are resolved: `requestMatchers(AUTH_WHITELIST)` with
+  `String[] AUTH_WHITELIST = {"/api/auth/**"}` (also `arrayOf`, `List.of`, a single string constant). A rule whose
+  paths cannot be read (a constant from a library, a computed list) is never treated as "every path": it is skipped and
+  listed as a limitation. Static-resource and Actuator matchers (`PathRequest.toStaticResources()`) are not app endpoints.
+- A controller may be declared on one line (`@RestController public class X {`), and a handler may share its line with
+  its annotations. A record or enum declared inside the controller does not hide its handlers.
 
 ## Success status
 The status a handler answers with is read when the code says it: `@ResponseStatus(HttpStatus.CREATED)`,
 `ResponseEntity.created/noContent/status/ok`, Spring handlers without `ResponseEntity` (200), Express
 `res.status(201)`, Flask `return body, 201`, FastAPI `status_code=` (else 200), NestJS (POST 201, others 200, or
-`@HttpCode`), ASP.NET `CreatedAtAction`/`NoContent`/`Ok`. Tests then expect that exact code.
+`@HttpCode`), ASP.NET `CreatedAtAction`/`NoContent`/`Ok`. Tests then expect that exact code. A Kotlin
+expression-bodied handler (`fun get(...) = ResponseEntity.ok(...)`) is read from its own expression, never from the next
+handler's body.
+
+## One endpoint per method and full path
+`/api/v1/users` and `/api/v2/users` are two endpoints, each with its own tests and coverage row. A client call is
+matched to the endpoint with the same full path first; only when none exists is the `/api` or version prefix ignored.
 
 ## Validation constraints (DTOs and schemas)
 - Python pydantic: `Field(..., min_length, max_length, ge, le)`.
