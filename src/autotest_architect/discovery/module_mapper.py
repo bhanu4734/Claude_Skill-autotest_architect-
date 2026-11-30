@@ -83,11 +83,9 @@ def _link_pages_to_endpoints(evidence: list[Evidence]) -> None:
     """A page that calls an endpoint belongs to the endpoint's module. The shared API path is the evidence, so no
     name list is needed for pages such as LoginPage -> /api/auth/login. Only pages whose calls agree on one module move."""
     from collections import Counter
-    from autotest_architect.discovery.module_builder import endpoint_lookup, route_key
-    endpoint_module = {}
-    for item in evidence:
-        if item.kind == "endpoint" and item.module_key:
-            endpoint_module[(item.data["method"], route_key(item.data["path"]))] = item.module_key
+    from autotest_architect.discovery.module_builder import endpoint_index, endpoint_lookup
+    endpoint_module = endpoint_index((item.data["method"], item.data["path"], item.module_key)
+                                     for item in evidence if item.kind == "endpoint" and item.module_key)
     targets_by_file: dict[str, Counter] = {}
     for item in evidence:
         if item.kind == "api_call":

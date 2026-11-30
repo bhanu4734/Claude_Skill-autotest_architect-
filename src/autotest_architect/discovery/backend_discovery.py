@@ -35,7 +35,6 @@ ROLE_PATTERNS = [
     re.compile(r"""@RolesAllowed\(\s*"(\w+)\""""),
     re.compile(r"""require_role\(\s*['"](\w+)['"]"""),
     re.compile(r"""roles_required\(\s*['"](\w+)['"]"""),
-    re.compile(r"""@Roles\(\s*['"]?(\w+)"""),
     re.compile(r"""\b(ROLE_[A-Z][A-Z_]{2,})\b"""),
 ]
 # lists of roles: hasAnyRole('A','B'), hasAnyAuthority("A", "B"), [Authorize(Roles = "A,B")], @Roles('a', 'b')
@@ -536,8 +535,9 @@ def _spring_handler(text: str, pos: int) -> tuple[str, int]:
     # start at the beginning of the line: the annotation pattern may already have consumed the newline after it
     position = text.rfind("\n", 0, pos) + 1
     for line in text[position:position + 2000].splitlines(keepends=True):
-        stripped = line.strip()
-        if stripped and not stripped.startswith("@"):
+        # a handler may share its line with its annotations: @GetMapping("/{id}") public Item one(...) { ... }
+        stripped = line[_annotations_end(line):].strip()
+        if stripped:
             match = SPRING_SIGNATURE.match(stripped)
             if match:
                 return match.group(1), position + len(line)
@@ -545,8 +545,37 @@ def _spring_handler(text: str, pos: int) -> tuple[str, int]:
     return "", pos
 
 
-TYPE_DECL = re.compile(r"^[ \t]*(?:(?:public|protected|private|abstract|final|open|internal|data|sealed)\s+)*"
-                       r"(class|interface|record)\s+(\w+)", re.M)  # at the start of a line: never a word inside a comment
+def _annotations_end(line: str) -> int:
+    """Where the annotations at the start of a line end: @A @B("x(y)") @C(v = {1, 2}) int f() gives the place of 'int'.
+    A line made only of annotations gives its length."""
+    index = len(line) - len(line.lstrip())
+    while index < len(line) and line[index] == "@":
+        name = re.match(r"@[\w.]+\s*", line[index:])
+        index += name.end()
+        if index < len(line) and line[index] == "(":
+            index += len(_balanced_args(line, index)) + 2
+        while index < len(line) and line[index] in " \t":
+            index += 1
+    return min(index, len(line))
+
+
+# At the start of a line (never a word inside a comment), after any annotations on the same line:
+# "@RestController public class X {" or "@RestController class X(". Group 1 is the keyword: use start(1) for its place.
+TYPE_DECL = re.compile(r"^[ \t]*(?:@[\w.]+(?:\([^()\n]*(?:\([^()\n]*\)[^()\n]*)*\))?[ \t]+)*"
+                       r"(?:(?:public|protected|private|abstract|final|open|internal|data|sealed|static|inner)[ \t]+)*"
+                       r"(class|interface|record|enum)[ \t]+(\w+)", re.M)
+CONTROLLER_ANNOTATION = re.compile(r"@(?:RestController|Controller)\b")
+
+
+def _controller_type(text: str) -> re.Match | None:
+    """The controller's class declaration: the first type declared after @RestController/@Controller, else the first
+    type of the file. An enum or record declared above the controller is not the controller."""
+    annotation = CONTROLLER_ANNOTATION.search(text)
+    if annotation:
+        for match in TYPE_DECL.finditer(text):
+            if match.start(1) > annotation.start():
+                return match
+    return TYPE_DECL.search(text)
 SECURED_ANNOTATIONS = ("PreAuthorize", "PostAuthorize", "Secured", "RolesAllowed")
 HTTP_STATUS_CODES = {"OK": 200, "CREATED": 201, "ACCEPTED": 202, "NO_CONTENT": 204, "RESET_CONTENT": 205,
                      "PARTIAL_CONTENT": 206}
@@ -609,17 +638,29 @@ def _spring_access(annotations: str) -> tuple[str, list[str]]:
     return "Yes", roles
 
 
+# the start of the next class member: an annotation, a closing brace, a function or a declaration with a modifier
+NEXT_MEMBER = re.compile(r"\n[ \t]*(?:@\w|\}|(?:(?:override|open|suspend|inline)\s+)*fun\b|"
+                         r"(?:public|private|protected|internal|static|override)\s)")
+
+
 def _handler_body(text: str, signature_end: int) -> str:
     """The method body of the handler whose signature ends on the line before signature_end (brace matched), or ''
     when it cannot be found. The search starts at the signature line: its '{' may share the line."""
     line_start = text.rfind("\n", 0, max(0, signature_end - 1)) + 1
+    line_start += _annotations_end(text[line_start:signature_end])  # @DeleteMapping("/{id}") on the same line
     paren = text.find("(", line_start)
     if paren < 0:
         return ""
     after_params = line_start + len(_balanced_args(text, paren)) + (paren - line_start) + 2
     open_pos = text.find("{", after_params)
-    if open_pos < 0 or ";" in text[after_params:open_pos] or open_pos - after_params > 400:
-        return ""
+    between = text[after_params:open_pos] if open_pos >= 0 else text[after_params:after_params + 400]
+    expression = re.search(r"(?<![=!<>])=(?![=>])", between)
+    if expression:  # Kotlin expression body, fun get(id: Long) = service.find(id): it ends where the next member starts
+        start = after_params + expression.end()
+        end = NEXT_MEMBER.search(text, start)
+        return text[start:end.start() if end else min(len(text), start + 2000)]
+    if open_pos < 0 or ";" in between or open_pos - after_params > 400 or NEXT_MEMBER.search(between):
+        return ""  # an abstract or interface method: the next '{' belongs to another member
     depth = 0
     for index in range(open_pos, min(len(text), open_pos + 20000)):
         depth += {"{": 1, "}": -1}.get(text[index], 0)
@@ -650,18 +691,19 @@ def _spring_status(annotations: str, body: str) -> int | None:
 
 def _scan_jvm(rel: str, text: str, out: list[Evidence]) -> None:
     class_prefix = ""
-    type_decl = TYPE_DECL.search(text)
+    type_decl = _controller_type(text)
+    type_start = type_decl.start(1) if type_decl else 0  # the class keyword: annotations may share its line
     cls = re.search(r"@RequestMapping\s*\(([^)]*)\)", text)
-    if cls and type_decl and cls.start() < type_decl.start() and ("@RestController" in text or "@Controller" in text):
+    if cls and type_decl and cls.start() < type_start and ("@RestController" in text or "@Controller" in text):
         class_prefix = _mapping_paths(cls.group(1))[0]
     class_name = re.match(r"(\w+?)(?:Controller|Resource|Api)?$", type_decl.group(2)) if type_decl else None
     resource = normalize_token(class_name.group(1)) if class_name else ""
     previous_end = type_decl.end() if type_decl else 0
-    class_annotations = text[:type_decl.start()] if type_decl else ""
+    class_annotations = text[:type_start] if type_decl else ""
     class_access = _spring_access(class_annotations)
     if "@RestController" in text or "@Controller" in text:
         for match in SPRING_METHOD_RE.finditer(text):
-            if type_decl and match.start() < type_decl.start():
+            if type_decl and match.start() < type_start:
                 continue  # class-level @RequestMapping is the prefix, not an endpoint
             if match.group(1) == "Request" and "RequestMapping" not in match.group(0):
                 continue
@@ -804,7 +846,9 @@ def scan_backend(root: Path, inventory: ProjectInventory, max_bytes: int) -> tup
             limitations.append(f"Could not analyse {rel} ({type(exc).__name__}: {exc}); its evidence is missing.")
     _apply_blueprint_prefixes(evidence, registrations)
     _propagate_view_auth(evidence, auth_map)
-    _apply_spring_security(evidence, texts)
+    for place in _apply_spring_security(evidence, texts):
+        limitations.append(f"A Spring Security rule at {place} names its paths in a way that could not be read; "
+                           "endpoints it covers may show the wrong access rule.")
     _add_mount_notes(evidence, mounts)
     log.info("Backend discovery: %d files inspected, %d evidence items", len(inspected), len(evidence))
     return evidence, inspected, limitations
@@ -869,10 +913,63 @@ def _ant_regex(pattern: str) -> re.Pattern:
     return re.compile(out + "/?$")
 
 
-def _spring_rules(texts: dict[str, str]) -> list[dict]:
-    """The authorizeHttpRequests rules in the order Spring applies them: the first match decides."""
+# String constants that hold matcher paths: String[] PUBLIC = {"/a", "/b"}; static final String LOGIN = "/login";
+# val PUBLIC = arrayOf("/a"); List.of("/a"), Arrays.asList("/a"), listOf("/a")
+PATH_CONSTANT_RE = re.compile(
+    r"\b([A-Za-z_]\w*)\s*(?::\s*[\w<>\[\]?]+\s*)?=\s*(?:new\s+String\s*\[\s*\]\s*)?"
+    r"(\{[^{}]*\}|(?:arrayOf|listOf|setOf|mutableListOf|List\.of|Set\.of|Arrays\.asList)\s*\([^()]*\)|\"[^\"]*\")")
+# matchers for things that are not the app's own endpoints (static files, the H2 console, Actuator): never "every path"
+NON_ENDPOINT_MATCHERS = re.compile(r"\b(?:PathRequest|EndpointRequest|toStaticResources|toH2Console|toAnyEndpoint)\b")
+# words that wrap a quoted path and add nothing: new AntPathRequestMatcher("/x"), antMatcher("/x"), mvc.pattern("/x")
+MATCHER_WRAPPERS = {"new", "AntPathRequestMatcher", "antMatcher", "mvcMatcher", "regexMatcher", "RegexRequestMatcher",
+                    "MvcRequestMatcher", "mvc", "pattern", "Builder", "servletPath"}
+
+
+def _path_constants(texts: dict[str, str]) -> dict[str, list[str]]:
+    """Path lists and strings assigned to names anywhere in the project, for matchers written with a constant:
+    requestMatchers(PUBLIC_URLS). A name assigned twice with different values is ambiguous and left out."""
+    found: dict[str, list[str]] = {}
+    ambiguous: set[str] = set()
+    for text in texts.values():
+        if '"/' not in text:
+            continue
+        for match in PATH_CONSTANT_RE.finditer(text):
+            values = re.findall(r"\"([^\"]*)\"", match.group(2))
+            if not values or not all(v.startswith("/") for v in values):
+                continue
+            name = match.group(1)
+            if name in found and found[name] != values:
+                ambiguous.add(name)
+            found.setdefault(name, values)
+    return {name: values for name, values in found.items() if name not in ambiguous}
+
+
+def _matcher_patterns(args: str, constants: dict[str, list[str]]) -> tuple[list[str], str]:
+    """The path patterns of a matcher's arguments, with constants replaced by their values, and how they were read:
+    "ok" (every argument understood: no pattern then means every path, as in requestMatchers(HttpMethod.GET)),
+    "other" (static resources or Actuator: not the app's endpoints) or "unknown" (a name that could not be resolved,
+    requestMatchers(UNKNOWN), which must never be read as every path)."""
+    if NON_ENDPOINT_MATCHERS.search(args):
+        return [], "other"
+    patterns = re.findall(r"\"([^\"]+)\"", args)
+    residue = re.sub(r"\"[^\"]*\"|HttpMethod\.\w+", " ", args)
+    status = "ok"
+    for name in re.findall(r"\b([A-Za-z_][\w.]*)\b", residue):
+        short = name.rsplit(".", 1)[-1]  # SecurityConstants.PUBLIC_URLS
+        if short in constants:
+            patterns.extend(constants[short])
+        elif name not in MATCHER_WRAPPERS and short not in MATCHER_WRAPPERS:
+            status = "unknown"
+    return patterns, status
+
+
+def _spring_rules(texts: dict[str, str], unresolved: list[str] | None = None) -> list[dict]:
+    """The authorizeHttpRequests rules in the order Spring applies them: the first match decides. A rule whose matcher
+    paths cannot be read (a constant from a library, a computed list) is left out and its place is added to
+    unresolved: reading it as 'every path' would decide every endpoint."""
     rules: list[dict] = []
     ignored: list[dict] = []
+    constants = _path_constants(texts)
     for rel, text in texts.items():
         if "anyRequest" not in text and "Matchers(" not in text and "authorize(" not in text:
             continue
@@ -885,8 +982,12 @@ def _spring_rules(texts: dict[str, str]) -> list[dict]:
             found.append((m.start(), args, name, rest))
         for pos, args, action, action_args in sorted(found):
             verb = re.search(r"HttpMethod\.(\w+)", args)
-            patterns = re.findall(r"\"([^\"]+)\"", args)
-            roles = re.findall(r"[\"']([\w-]+)[\"']", action_args) if action != "access" else _roles_in(action_args)
+            patterns, status = _matcher_patterns(args, constants)
+            if status == "other" or (status == "unknown" and not patterns):
+                if status == "unknown" and unresolved is not None:
+                    unresolved.append(f"{rel}:{line_at(text, pos)}")
+                continue
+            roles =re.findall(r"[\"']([\w-]+)[\"']", action_args) if action != "access" else _roles_in(action_args)
             if action == "access" and re.search(r"permitAll", action_args) and not roles:
                 action = "permitAll"
             rules.append({"method": verb.group(1).upper() if verb else "", "patterns": [_ant_regex(p) for p in patterns],
@@ -894,19 +995,25 @@ def _spring_rules(texts: dict[str, str]) -> list[dict]:
                           "roles": sorted({r.replace("ROLE_", "") for r in roles}),
                           "source": f"{rel}:{line_at(text, pos)}"})
         for m in SPRING_IGNORING_RE.finditer(text):
-            patterns = re.findall(r"\"([^\"]+)\"", m.group(1))
+            patterns, status = _matcher_patterns(m.group(1), constants)
+            if not patterns:  # web.ignoring() of static files or of something unreadable never means every path
+                if status == "unknown" and unresolved is not None:
+                    unresolved.append(f"{rel}:{line_at(text, m.start())}")
+                continue
             verb = re.search(r"HttpMethod\.(\w+)", m.group(1))
             ignored.append({"method": verb.group(1).upper() if verb else "", "patterns": [_ant_regex(p) for p in patterns],
                             "any": False, "action": "permitAll", "roles": [], "source": f"{rel}:{line_at(text, m.start())}"})
     return ignored + rules  # an ignored path never reaches the authorization rules
 
 
-def _apply_spring_security(evidence: list[Evidence], texts: dict[str, str]) -> None:
+def _apply_spring_security(evidence: list[Evidence], texts: dict[str, str]) -> list[str]:
     """Spring Security's central rules (SecurityFilterChain) decide access for every endpoint they match.
-    An annotation on the handler (@PreAuthorize) is more specific and is kept."""
-    rules = _spring_rules(texts)
+    An annotation on the handler (@PreAuthorize) is more specific and is kept. Returns the places of rules whose
+    paths could not be read."""
+    unresolved: list[str] = []
+    rules = _spring_rules(texts, unresolved)
     if not rules:
-        return
+        return unresolved
     for item in evidence:
         if item.kind != "endpoint" or item.data.get("framework") != "Spring MVC":
             continue
@@ -925,6 +1032,7 @@ def _apply_spring_security(evidence: list[Evidence], texts: dict[str, str]) -> N
                     item.data["roles"] = sorted(set(item.data.get("roles", []) + rule["roles"]))
                 item.data["auth_source"] = rule["source"]
             break
+    return unresolved
 
 
 def _add_mount_notes(evidence: list[Evidence], mounts: dict[str, str]) -> None:

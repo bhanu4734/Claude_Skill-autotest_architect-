@@ -133,6 +133,29 @@ def _label_for(text: str, pos: int, field_id: str, placeholder: str, aria: str, 
     return aria or placeholder or name
 
 
+def _opening_tag_end(text: str, position: int) -> tuple[int, bool]:
+    """Where the JSX opening tag that started before position ends, skipping attribute values ({...} and quoted
+    strings, which may hold JSX of their own), and whether the tag closes itself (<Guard />, no children)."""
+    depth, quote, index = 0, "", position
+    while index < len(text):
+        char = text[index]
+        if quote:
+            if char == quote:
+                quote = ""
+        elif char in "\"'`":
+            quote = char
+        elif char == "{":
+            depth += 1
+        elif char == "}":
+            if depth == 0:
+                return index, True  # the element={...} expression ended: the tag was cut off, treat it as childless
+            depth -= 1
+        elif depth == 0 and char == ">":
+            return index + 1, text[index - 1] == "/"
+        index += 1
+    return len(text), True
+
+
 def _scan_routes(rel: str, text: str, out: list[Evidence]) -> None:
     if not ROUTING_HINT.search(text):
         return
@@ -156,6 +179,11 @@ def _scan_routes(rel: str, text: str, out: list[Evidence]) -> None:
                 # element={<PublicRoute><Login /></PublicRoute>}: the guard wraps the page; the page is inside it
                 position = comp.end()
                 while comp.group(2) and ROUTE_WRAPPER.search(component):
+                    # the page is a child of the wrapper, never JSX inside one of its attributes:
+                    # <Suspense fallback={<Spinner />}><Orders /></Suspense> wraps Orders, not Spinner
+                    position, self_closing = _opening_tag_end(window, position)
+                    if self_closing:
+                        break
                     inner = re.compile(r"<\s*([A-Z]\w*)").search(window, position)
                     if not inner or "}" in window[position:inner.start()]:
                         break

@@ -21,12 +21,15 @@ Sources: `src/autotest_architect/discovery/frontend_discovery.py`, `dart_discove
 ## Flutter (Dart)
 - Screens: classes named `...Screen` or `...Page` that extend a widget. Shared widgets (buttons, cards) are not screens.
 - HTTP calls: `http.get/post/put/patch/delete(Uri.parse(...))`, with `$baseUrl` resolved and URLs built in a variable followed.
-- Text fields: label or hint, `maxLength`, keyboard type, and whether a validator is attached.
+- Text fields: label or hint, `maxLength`, keyboard type, and whether a validator is attached. Each field is read only up
+  to the end of its own `TextField(...)` call, so a field without a label never takes the next field's label or rules.
 - Navigation: `Navigator.pushNamed` and `context.go` / `context.push`. Validation messages returned by validators become rules.
 
 ## Rules
 - A page joins the module of the endpoint it calls (shared API path). Otherwise its folder or file name decides.
 - The page a route renders is the innermost component: `element={<PublicRoute><Login /></PublicRoute>}` renders Login.
+  JSX inside a wrapper's attribute is not the page: `<Suspense fallback={<Spinner />}><Orders /></Suspense>` renders
+  Orders, and `<ProtectedRoute roles={['ADMIN']}><TeamPage /></ProtectedRoute>` renders TeamPage.
 - A path built with a variable (`/products/${id}`) keeps the parameter, so it matches `GET /products/{id}` and not `GET /products`.
 - Calling pages are exact: when calls go through a service object (`productsAPI.getLowStock()` in `services/api.js`),
   a page counts only when it calls that function on that object. A shared wrapper (an auth context with `login()`)

@@ -74,10 +74,42 @@ def collect_base_urls(root: Path, inventory: ProjectInventory, max_bytes: int) -
     return bases
 
 
+def _call_arguments(text: str, open_pos: int, limit: int = 6000) -> str:
+    """The arguments of the call whose '(' is at open_pos, up to its matching ')'. Brackets inside string literals
+    ('(optional)', "a) b") are ignored. The text is cut at limit characters when the ')' is not found."""
+    depth, quote, index = 0, "", open_pos
+    end = min(len(text), open_pos + limit)
+    while index < end:
+        char = text[index]
+        if quote:
+            if char == "\\":
+                index += 2
+                continue
+            if text.startswith(quote, index):
+                index += len(quote)
+                quote = ""
+                continue
+        elif text.startswith(("'''", '"""'), index):
+            quote = text[index:index + 3]
+            index += 3
+            continue
+        elif char in "'\"":
+            quote = char
+        elif char in "([{":
+            depth += 1
+        elif char in ")]}":
+            depth -= 1
+            if depth == 0:
+                return text[open_pos + 1:index]
+        index += 1
+    return text[open_pos + 1:end]
+
+
 def _scan_forms(rel: str, text: str, evidence: list[Evidence]) -> None:
-    """Text fields: label or hint, maximum length, keyboard type and whether a validator is attached."""
+    """Text fields: label or hint, maximum length, keyboard type and whether a validator is attached. Each field is
+    read only up to the end of its own constructor call, so the next field's settings are never taken."""
     for match in FIELD_CALL.finditer(text):
-        window = text[match.start():match.start() + 700]
+        window = _call_arguments(text, match.end() - 1)
         label = LABEL.search(window)
         if not label:
             continue

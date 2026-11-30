@@ -41,10 +41,26 @@ def route_key(path: str) -> str:
     return "/" + "/".join(segments)
 
 
-def endpoint_lookup(endpoints: dict[tuple[str, str], str], method: str, path: str) -> str | None:
-    """The endpoint a client call reaches: same method and route, or an endpoint that accepts any method."""
-    key = route_key(path)
-    return endpoints.get((method, key)) or endpoints.get(("ANY", key))
+def endpoint_index(entries) -> dict[tuple[str, str, str], str]:
+    """An index of endpoints for endpoint_lookup, built from (method, path, value) triples. Each endpoint is kept under
+    its full path, so /api/v1/users and /api/v2/users stay two endpoints, and under its route_key for client calls
+    that leave out a base address. When several endpoints share a route_key, the first one keeps it."""
+    index: dict[tuple[str, str, str], str] = {}
+    for method, path, value in entries:
+        index.setdefault(("path", method, normalise_path(path)), value)
+        index.setdefault(("key", method, route_key(path)), value)
+    return index
+
+
+def endpoint_lookup(endpoints: dict[tuple[str, str, str], str], method: str, path: str) -> str | None:
+    """The endpoint a client call reaches: the same method and full path first, then the same route without a base
+    address (/api, /v1). An endpoint that accepts any method also matches."""
+    full, key = normalise_path(path), route_key(path)
+    for kind, target in (("path", full), ("key", key)):
+        found = endpoints.get((kind, method, target)) or endpoints.get((kind, "ANY", target))
+        if found:
+            return found
+    return None
 
 
 def _title(text: str) -> str:
@@ -96,8 +112,8 @@ class IdAllocator:
 
 def build_module(module: Module, items: list[Evidence], api_calls: list[Evidence],
                  project_layers: set[str], parse_limitations: list[str],
-                 all_endpoints: dict[tuple[str, str], str] | None = None) -> ModuleRecords:
-    """all_endpoints: every endpoint of the repository by (method, route key). A call that reaches any of them is a
+                 all_endpoints: dict[tuple[str, str, str], str] | None = None) -> ModuleRecords:
+    """all_endpoints: every endpoint of the repository, as built by endpoint_index(). A call that reaches any of them is a
     call inside this repository, not a call to an outside API, even when another module owns the endpoint."""
     ids = IdAllocator()
     rec = ModuleRecords(module_id=module.module_id, module_key=module.key)
@@ -112,8 +128,8 @@ def build_module(module: Module, items: list[Evidence], api_calls: list[Evidence
         return _title(item.submodule_key) if item.submodule_key else module.name
 
     # ---- endpoints -> APIs and API-operation features
-    endpoint_ev = _unique(by_kind.get("endpoint", []), lambda e: (e.data["method"], route_key(e.data["path"])))
-    api_by_norm: dict[tuple[str, str], str] = {}
+    # one API per method and full path: /api/v1/users and /api/v2/users are two endpoints
+    endpoint_ev = _unique(by_kind.get("endpoint", []), lambda e: (e.data["method"], normalise_path(e.data["path"])))
     for item in endpoint_ev:
         method, path = item.data["method"], item.data["path"]
         auth = item.data.get("auth", "Not evidenced")
@@ -127,7 +143,6 @@ def build_module(module: Module, items: list[Evidence], api_calls: list[Evidence
             crud_op=item.data.get("crud_op", ""), confidence=item.confidence,
         )
         rec.apis.append(api)
-        api_by_norm[(method, route_key(path))] = api.api_id
         feature_ops = [api.crud_op] if api.crud_op else []
         rec.features.append(Feature(
             feature_id=ids.next("FEA", module.code), module_id=module.module_id, module_key=module.key,
@@ -142,6 +157,7 @@ def build_module(module: Module, items: list[Evidence], api_calls: list[Evidence
             rec.open_questions.append(
                 f"{method} {path}: no authentication evidence in source; confirm the expected response for unauthenticated requests.")
 
+    api_by_norm = endpoint_index((api.method, api.path, api.api_id) for api in rec.apis)
     rec.client_calls = [
         {"method": c.data["method"], "path": c.data["path"], "owner": c.data.get("owner", ""),
          "source_ref": f"{c.file}:{c.line}"}

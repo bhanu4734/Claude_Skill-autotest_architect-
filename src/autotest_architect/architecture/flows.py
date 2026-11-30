@@ -13,7 +13,7 @@ from pathlib import Path
 import re
 
 from autotest_architect.discovery.common import Evidence, import_resolves_to, read_text, snake_case, table_key
-from autotest_architect.discovery.module_builder import route_key
+from autotest_architect.discovery.module_builder import normalise_path, route_key
 from autotest_architect.logger import get_logger
 
 log = get_logger("flows")
@@ -65,6 +65,8 @@ class _Flows:
                     self.implementations.setdefault(name, item)
         self.routes = [e for e in evidence if e.kind == "route"]
         self.api_calls = [e for e in evidence if e.kind == "api_call"]
+        # full endpoint paths: a call to /api/v1/users that names an endpoint exactly is not also a call to /api/v2/users
+        self.endpoint_paths = {(e.data["method"], normalise_path(e.data["path"])) for e in evidence if e.kind == "endpoint"}
         self.imports = [e for e in evidence if e.kind == "import"]
         self.externals: dict[str, list[Evidence]] = {}
         for item in evidence:
@@ -74,10 +76,18 @@ class _Flows:
     # ------------------------------------------------------------------ frontend side
     def matching_calls(self, endpoint: Evidence) -> list[Evidence]:
         target = route_key(endpoint.data["path"])
+        full_target = normalise_path(endpoint.data["path"])
         found = []
         for call in self.api_calls:
             if endpoint.data["method"] != "ANY" and call.data.get("method") != endpoint.data["method"]:
                 continue
+            full_called = normalise_path(call.data["path"])
+            if full_called == full_target:
+                found.append(call)
+                continue
+            if not call.data["path"].endswith("/") and ((call.data.get("method"), full_called) in self.endpoint_paths
+                                                        or ("ANY", full_called) in self.endpoint_paths):
+                continue  # the call names another endpoint exactly ('/orders/' + id is still matched below)
             called = route_key(call.data["path"])
             # '/orders/' + id is built by concatenation: the raw path ends with a slash and the id follows it
             concatenated = call.data["path"].endswith("/") and target.startswith(called + "/") and \

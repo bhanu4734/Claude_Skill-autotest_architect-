@@ -3,7 +3,8 @@
 Source: `src/autotest_architect/coverage/coverage_validator.py`
 
 ## Statuses
-- **Covered**: the item has the tests its kind needs (for example, an endpoint has a positive test and a negative or auth test).
+- **Covered**: the item has the tests its kind needs (for example, an endpoint has a positive test and a negative or auth test;
+  a `denyAll()` endpoint, which no call can pass, needs its 401 and 403 refusal tests).
 - **Partially Covered**: some needed tests exist, not all.
 - **Not Tested**: no test maps to the item.
 - **Requires Clarification**: the expected behaviour is not evidenced (unauthenticated endpoints, unknown lifecycle states).
